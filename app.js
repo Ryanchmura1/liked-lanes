@@ -783,6 +783,13 @@ function renderSegs() {
   $('modeNote').textContent = playMode === 'clip' ? 'Notes are built from the real audio of a 30-second clip, played right here.' : 'Whole songs through Spotify (Premium). Levels are read silently from each song\'s preview and stretched over the full song; tap the beat 4 times to sync. Songs marked Exact were built from the whole song.';
 }
 
+function saveBtn(tr) {
+  const b = document.createElement('button'); b.className = 'pill clipbtn save';
+  const inLib = tracks.some(t => t.id === tr.id);
+  b.textContent = inLib ? '✓ In library' : '+ Library'; b.disabled = inLib;
+  b.addEventListener('click', e => { e.stopPropagation(); saveToLibrary(tr); });
+  return b;
+}
 // Tap a cover to hear the song's 30s preview; tap again to pause.
 const preview = { audio: null, id: null };
 function stopPreview() { if (preview.audio) preview.audio.pause(); preview.id = null; document.querySelectorAll('.thumb.on').forEach(b => { b.classList.remove('on'); b.setAttribute('aria-label', b.dataset.label); }); }
@@ -798,7 +805,7 @@ async function togglePreview(tr, btn) {
   preview.audio.src = url;
   preview.audio.play().catch(stopPreview);
 }
-function trackRow(tr, best) {
+function trackRow(tr, best, search) {
   const li = document.createElement('li');
   const img = document.createElement('img');
   const im = tr.album.images; img.alt = ''; img.loading = 'lazy';
@@ -819,8 +826,15 @@ function trackRow(tr, best) {
     li.classList.add('locked');
     const now = prep.cur === tr.id || st === 'building';
     const badge = document.createElement('span'); badge.className = 'badge' + (now ? ' live' : '');
-    badge.textContent = now ? 'Preparing…' : noClip ? 'No preview to read: add your file' : 'Waiting…';
+    const queued = prep.queue.some(q => q.id === tr.id);
+    badge.textContent = now ? 'Preparing…' : noClip ? 'No preview to read: add your file' : queued ? 'In line…' : 'Not prepared';
     pills.append(badge);
+    if (!now && !noClip) {
+      const get = document.createElement('button'); get.className = 'pill clipbtn'; get.textContent = queued ? 'Do this next' : 'Get level';
+      get.addEventListener('click', e => { e.stopPropagation(); queuePrep([tr], true); });
+      pills.append(get);
+    }
+    if (search) pills.append(saveBtn(tr));
     t.append(n, a, pills); li.append(thumb, t);
     return li;
   }
@@ -833,14 +847,15 @@ function trackRow(tr, best) {
     b.addEventListener('click', e => { e.stopPropagation(); play(tr, d); });
     pills.appendChild(b);
   }
+  if (search) pills.append(saveBtn(tr));
   t.append(n, a, pills);
   li.append(thumb, t);
   return li;
 }
-function renderList(ul, list, groupFn) {
+function renderList(ul, list, groupFn, search) {
   const best = store.get('best', {});
   ul.textContent = '';
-  if (!groupFn) { list.forEach(tr => ul.appendChild(trackRow(tr, best))); return; }
+  if (!groupFn) { list.forEach(tr => ul.appendChild(trackRow(tr, best, search))); return; }
   const groups = new Map();
   for (const tr of list) { const k = groupFn(tr); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(tr); }
   for (const [k, arr] of groups) {
@@ -851,7 +866,7 @@ function renderList(ul, list, groupFn) {
 }
 function renderTracks() {
   renderList($('tracks'), tracks, groupBy === 'genre' ? genreOf : groupBy === 'tempo' ? tempoOf : null);
-  if (searchResults.length) renderList($('searchList'), searchResults, null);
+  if (searchResults.length) renderList($('searchList'), searchResults, null, true);
 }
 
 let metaBusy = false;
@@ -881,7 +896,23 @@ async function saveQuick(id, an) {
   quick.add(id); store.set('quick', [...quick]);
   const bpm = store.get('bpm', {}); bpm[id] = Math.round(an.bpm); store.set('bpm', bpm);
 }
-function queuePrep(list) { for (const tr of list) if (!quick.has(tr.id) && !prep.queue.includes(tr)) prep.queue.push(tr); runPrep(); }
+function queuePrep(list, first) {
+  for (const tr of list) {
+    if (quick.has(tr.id) || prep.cur === tr.id) continue;
+    const i = prep.queue.findIndex(t => t.id === tr.id);
+    if (first) { if (i >= 0) prep.queue.splice(i, 1); prep.queue.unshift(tr); } else if (i < 0) prep.queue.push(tr);
+  }
+  runPrep(); renderTracks();
+}
+// songs added from search to the in-game library (kept on this device)
+let saved = store.get('saved', []);
+const slim = tr => ({ id: tr.id, uri: tr.uri, name: tr.name, duration_ms: tr.duration_ms, artists: tr.artists.map(a => ({ id: a.id, name: a.name })), album: { images: (tr.album.images || []).slice(-2) } });
+function saveToLibrary(tr) {
+  if (saved.some(t => t.id === tr.id)) return;
+  saved.unshift(slim(tr)); store.set('saved', saved);
+  if (!tracks.some(t => t.id === tr.id)) tracks.unshift(tr);
+  queuePrep([tr], true);
+}
 async function runPrep() {
   if (prep.busy) return; prep.busy = true;
   while (prep.queue.length) {
@@ -909,7 +940,7 @@ function renderPrep() {
 let loadingLikes = false;
 async function loadLikes(more) {
   if (loadingLikes) return; loadingLikes = true;
-  if (!more) { tracks = []; likesOffset = 0; likesTotal = Infinity; }
+  if (!more) { tracks = saved.slice(); likesOffset = 0; likesTotal = Infinity; }
   const goal = tracks.length + WANT;
   $('moreBtn').classList.add('hidden');
   let skipped = 0;
@@ -971,10 +1002,9 @@ async function runSearch(q) {
   remote = remote.map((tr, i) => ({ tr, s: fuzzy(q, label(tr)) - i * 0.01 })).sort((a, b) => b.s - a.s).map(x => x.tr);
   const seen = new Set();
   searchResults = [...local, ...remote].filter(t => !seen.has(t.id) && seen.add(t.id)).slice(0, 10);
-  queuePrep(searchResults);
   const exact = searchResults[0] && fuzzy(q, label(searchResults[0])) > 0.95;
   $('searchHead').textContent = !searchResults.length ? 'Nothing found. Try the artist name too.' : exact ? 'Results' : 'Did you mean one of these?';
-  renderList($('searchList'), searchResults, null);
+  renderList($('searchList'), searchResults, null, true);
 }
 
 async function play(track, d, mode) {
@@ -1096,7 +1126,7 @@ renderSegs();
 
 // Pick up new versions by itself: Safari and home-screen apps can hold on to
 // an old page, so compare with version.json and reload onto a fresh URL.
-const VERSION = 8;
+const VERSION = 9;
 async function checkVersion() {
   if (EMBED || (game && game.state !== 'done')) return;
   try {

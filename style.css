@@ -158,3 +158,5 @@ body.skin-lcd{font-size:21px;background:#141414}
 .thumb.on{box-shadow:0 0 0 3px var(--cyan)}
 .tracklist li.locked .thumb .pp{opacity:.8}
 #moreBtn{margin-top:6px;font-weight:700;border-color:color-mix(in srgb,var(--cyan) 60%,transparent);color:#fff}
+.pill.save{border-color:color-mix(in srgb,var(--cyan) 55%,transparent)}
+.pill.save:disabled{opacity:.6}
