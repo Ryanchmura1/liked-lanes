@@ -53,14 +53,21 @@
 <section id="library" class="screen hidden">
   <header class="libhead">
     <h1 class="logo small-logo">Liked Lanes</h1>
-    <div class="seg" id="diffSeg" role="radiogroup" aria-label="Difficulty">
-      <button data-d="easy">Easy</button>
-      <button data-d="normal">Normal</button>
-      <button data-d="hard">Hard</button>
+    <div class="searchrow">
+      <input id="search" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" placeholder="Search any song on Spotify" aria-label="Search Spotify">
+    </div>
+    <div class="seg" id="groupSeg" role="radiogroup" aria-label="Group songs by">
+      <button data-g="recent">Recent</button>
+      <button data-g="genre">Genre</button>
+      <button data-g="tempo">Tempo</button>
     </div>
   </header>
+  <div id="searchBox" class="hidden">
+    <div class="pad row sr"><b id="searchHead">Searching…</b><button id="clearSearch" class="ghost">Clear</button></div>
+    <ul id="searchList" class="tracklist"></ul>
+  </div>
   <p class="small pad" id="libStatus">Loading your likes…</p>
-  <ul id="tracks"></ul>
+  <ul id="tracks" class="tracklist"></ul>
   <div class="pad">
     <button id="moreBtn" class="ghost wide hidden">Load more likes</button>
     <button id="demoBtn2" class="ghost wide">Play the demo song</button>

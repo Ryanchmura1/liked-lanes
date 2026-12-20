@@ -632,40 +632,138 @@ function setBg(url) { $('bg').style.backgroundImage = url && /^https:\/\/i\.scdn
 
 let diff = store.get('diff', 'normal');
 let tracks = [], nextUrl = null, lastPlayed = null;
+let groupBy = store.get('groupBy', 'recent');
+const meta = { genre: store.get('genres', {}), bpm: store.get('bpm', {}) };   // artistId -> genre, trackId -> bpm
 
-function renderDiff() { document.querySelectorAll('#diffSeg button').forEach(b => { b.classList.toggle('on', b.dataset.d === diff); b.setAttribute('aria-checked', b.dataset.d === diff); }); }
-function bestKey(id) { return id + '|' + diff; }
-function renderTracks() {
+// broad genre buckets from Spotify's artist genre tags
+const BUCKETS = [['Hip-hop & rap', /hip hop|rap|trap|drill|grime/], ['R&B & soul', /r&b|soul|funk/], ['Electronic & dance', /edm|house|techno|electro|dubstep|trance|drum and bass|dnb|bass music|big room/],
+  ['Latin', /latin|reggaeton|urbano|salsa|bachata|corrido/], ['Country', /country|americana/], ['Metal & hard rock', /metal|hardcore|punk/], ['Rock', /rock|grunge|emo/],
+  ['Indie & alternative', /indie|alternative|alt /], ['Pop', /pop/], ['Jazz & blues', /jazz|blues/]];
+function bucket(genres) { const g = (genres || []).join(' | '); if (!g) return null; for (const [name, re] of BUCKETS) if (re.test(g)) return name; return 'Other'; }
+function genreOf(tr) { const a = tr.artists[0]; return (a && meta.genre[a.id]) || 'Genre unknown'; }
+function tempoOf(tr) { const b = meta.bpm[tr.id]; if (b === undefined) return 'Finding tempo…'; if (!b) return 'Tempo set by your taps'; return b < 95 ? 'Chill (under 95 BPM)' : b < 125 ? 'Groove (95–125 BPM)' : b < 150 ? 'Fast (125–150 BPM)' : 'Frantic (150+ BPM)'; }
+
+function renderDiff() { document.querySelectorAll('#groupSeg button').forEach(b => { b.classList.toggle('on', b.dataset.g === groupBy); b.setAttribute('aria-checked', b.dataset.g === groupBy); }); }
+
+function trackRow(tr, best) {
+  const li = document.createElement('li');
+  const img = document.createElement('img');
+  const im = tr.album.images; img.alt = ''; img.loading = 'lazy';
+  if (im.length) img.src = (im[im.length - 2] || im[0]).url;
+  const t = document.createElement('div'); t.className = 't';
+  const n = document.createElement('div'); n.className = 'n'; n.textContent = tr.name;
+  const a = document.createElement('div'); a.className = 'a';
+  const bpm = meta.bpm[tr.id];
+  a.textContent = tr.artists.map(x => x.name).join(', ') + (bpm ? ' · ' + Math.round(bpm) + ' BPM' : '');
+  const pills = document.createElement('div'); pills.className = 'pills';
+  for (const d of ['easy', 'normal', 'hard']) {
+    const b = document.createElement('button'); b.className = 'pill ' + d;
+    const g = (best[tr.id + '|' + d] || {}).grade;
+    b.textContent = DIFF[d].label + (g ? ' · ' + g : '');
+    b.setAttribute('aria-label', `Play ${tr.name} on ${DIFF[d].label}` + (g ? `, best ${g}` : ''));
+    b.addEventListener('click', e => { e.stopPropagation(); play(tr, d); });
+    pills.appendChild(b);
+  }
+  t.append(n, a, pills);
+  li.append(img, t);
+  li.addEventListener('click', () => play(tr, diff));
+  return li;
+}
+function renderList(ul, list, groupFn) {
   const best = store.get('best', {});
-  const ul = $('tracks'); ul.textContent = '';
-  for (const tr of tracks) {
-    const li = document.createElement('li');
-    const img = document.createElement('img');
-    const im = tr.album.images; img.alt = ''; img.loading = 'lazy';
-    if (im.length) img.src = (im[im.length - 2] || im[0]).url;
-    const t = document.createElement('div'); t.className = 't';
-    const n = document.createElement('div'); n.className = 'n'; n.textContent = tr.name;
-    const a = document.createElement('div'); a.className = 'a'; a.textContent = tr.artists.map(x => x.name).join(', ');
-    t.append(n, a);
-    const b = document.createElement('div'); b.className = 'b'; b.textContent = (best[bestKey(tr.id)] || {}).grade || '';
-    li.append(img, t, b);
-    li.addEventListener('click', () => play(tr));
-    ul.appendChild(li);
+  ul.textContent = '';
+  if (!groupFn) { list.forEach(tr => ul.appendChild(trackRow(tr, best))); return; }
+  const groups = new Map();
+  for (const tr of list) { const k = groupFn(tr); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(tr); }
+  for (const [k, arr] of groups) {
+    const h = document.createElement('li'); h.className = 'sec'; h.textContent = `${k} · ${arr.length}`;
+    ul.appendChild(h);
+    arr.forEach(tr => ul.appendChild(trackRow(tr, best)));
   }
 }
+function renderTracks() {
+  renderList($('tracks'), tracks, groupBy === 'genre' ? genreOf : groupBy === 'tempo' ? tempoOf : null);
+  if (searchResults.length) renderList($('searchList'), searchResults, null);
+}
+
+// genre + tempo info for the loaded likes, fetched in the background and cached
+let metaBusy = false;
+async function fillMeta() {
+  if (metaBusy) return; metaBusy = true;
+  try {
+    for (const tr of tracks) {
+      const a = tr.artists[0];
+      if (a && a.id && meta.genre[a.id] === undefined) {
+        try { const j = await apiJson('/artists/' + a.id); meta.genre[a.id] = bucket(j && j.genres) || 'Genre unknown'; } catch { meta.genre[a.id] = 'Genre unknown'; }
+        store.set('genres', meta.genre);
+        if (groupBy === 'genre') renderTracks();
+      }
+    }
+    for (const tr of tracks) {
+      if (meta.bpm[tr.id] === undefined) { await lookupBpm(tr); meta.bpm = store.get('bpm', {}); renderTracks(); }
+    }
+  } finally { metaBusy = false; }
+}
+
 async function loadLikes(more) {
   $('libStatus').textContent = 'Loading your likes…';
   try {
-    const j = await apiJson(more && nextUrl ? nextUrl.replace('https://api.spotify.com/v1', '') : '/me/tracks?limit=50');
+    const j = await apiJson(more && nextUrl ? nextUrl.replace('https://api.spotify.com/v1', '') : '/me/tracks?limit=20');
     tracks = (more ? tracks : []).concat(j.items.map(i => i.track).filter(t => t && t.id && !t.is_local));
     nextUrl = j.next;
-    $('libStatus').textContent = tracks.length ? 'Your most recent likes. Tap one to build a level.' : 'No liked songs yet. Like a few on Spotify, or play the demo.';
+    $('libStatus').textContent = tracks.length ? `Your ${tracks.length} most recent likes. Pick Easy, Normal or Hard on any song.` : 'No liked songs yet. Like a few on Spotify, search above, or play the demo.';
     $('moreBtn').classList.toggle('hidden', !nextUrl);
     renderTracks();
+    fillMeta();
   } catch (e) { $('libStatus').textContent = 'Could not load your likes: ' + e.message; }
 }
 
-async function play(track) {
+// rough search: your likes first (fuzzy), then Spotify's catalogue
+let searchResults = [], searchSeq = 0, searchTimer = null;
+const norm = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\(.*?\)|\[.*?\]|feat\..*$/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+function lev(a, b) { const m = a.length, n = b.length; if (!m || !n) return m || n; let prev = Array.from({ length: n + 1 }, (_, i) => i); for (let i = 1; i <= m; i++) { const cur = [i]; for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; } return prev[n]; }
+// 0..1, how well query q matches text: whole-word typo-tolerant matching
+function fuzzy(q, text) {
+  const qw = norm(q).split(' ').filter(Boolean), tw = norm(text).split(' ').filter(Boolean);
+  if (!qw.length || !tw.length) return 0;
+  let sc = 0;
+  for (const w of qw) { let b = 0; for (const t of tw) { const d = t.startsWith(w) ? 0 : lev(w, t.slice(0, Math.max(w.length, 1) + 1)); b = Math.max(b, 1 - d / Math.max(w.length, 3)); } sc += Math.max(0, b); }
+  return sc / qw.length;
+}
+const label = tr => tr.name + ' ' + tr.artists.map(a => a.name).join(' ');
+async function runSearch(q) {
+  const seq = ++searchSeq;
+  q = q.trim();
+  if (q.length < 2) { searchResults = []; $('searchBox').classList.add('hidden'); return; }
+  $('searchBox').classList.remove('hidden'); $('searchHead').textContent = 'Searching…';
+  const local = tracks.map(tr => ({ tr, s: fuzzy(q, label(tr)) })).filter(x => x.s > 0.6).sort((a, b) => b.s - a.s).map(x => x.tr);
+  let remote = [];
+  try {
+    const j = await apiJson('/search?type=track&limit=10&q=' + encodeURIComponent(q));
+    remote = (j && j.tracks && j.tracks.items || []).filter(t => t && t.id);
+    if (!remote.length) {   // loosen: drop the last word, then try each long word alone
+      const words = norm(q).split(' ');
+      for (const alt of [words.slice(0, -1).join(' '), ...words.filter(w => w.length > 3)]) {
+        if (!alt) continue;
+        const k = await apiJson('/search?type=track&limit=10&q=' + encodeURIComponent(alt));
+        remote = (k && k.tracks && k.tracks.items || []).filter(t => t && t.id);
+        if (remote.length) break;
+      }
+    }
+  } catch (e) { if (seq === searchSeq) $('searchHead').textContent = 'Search failed: ' + e.message; }
+  if (seq !== searchSeq) return;
+  // rerank Spotify's results by how closely they match what you typed
+  remote = remote.map((tr, i) => ({ tr, s: fuzzy(q, label(tr)) - i * 0.01 })).sort((a, b) => b.s - a.s).map(x => x.tr);
+  const seen = new Set();
+  searchResults = [...local, ...remote].filter(t => !seen.has(t.id) && seen.add(t.id)).slice(0, 12);
+  const exact = searchResults[0] && fuzzy(q, label(searchResults[0])) > 0.95;
+  $('searchHead').textContent = !searchResults.length ? 'Nothing found. Try the artist name too.' : exact ? 'Results' : 'Did you mean one of these?';
+  renderList($('searchList'), searchResults, null);
+  searchResults.forEach(tr => { if (meta.bpm[tr.id] === undefined) lookupBpm(tr).then(() => { meta.bpm = store.get('bpm', {}); }); });
+}
+
+async function play(track, d) {
+  if (d) { diff = d; store.set('diff', d); }
   if (game) game.destroy(false);
   lastPlayed = track;
   const im = track.album.images; setBg(im.length ? im[0].url : '');
@@ -701,7 +799,10 @@ $('copyRedirect').onclick = async () => { try { await navigator.clipboard.writeT
 $('connectBtn').onclick = login;
 $('demoBtn').onclick = $('demoBtn2').onclick = () => play(DEMO);
 $('moreBtn').onclick = () => loadLikes(true);
-$('diffSeg').onclick = e => { const d = e.target.dataset && e.target.dataset.d; if (!d) return; diff = d; store.set('diff', d); renderDiff(); renderTracks(); };
+$('groupSeg').onclick = e => { const g = e.target.dataset && e.target.dataset.g; if (!g) return; groupBy = g; store.set('groupBy', g); renderDiff(); renderTracks(); };
+$('search').addEventListener('input', e => { clearTimeout(searchTimer); const v = e.target.value; searchTimer = setTimeout(() => runSearch(v), 350); });
+$('search').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(searchTimer); runSearch(e.target.value); e.target.blur(); } });
+$('clearSearch').onclick = () => { $('search').value = ''; runSearch(''); };
 $('pauseBtn').onclick = () => game && game.pause();
 $('resumeBtn').onclick = () => game && game.resume();
 $('restartBtn').onclick = () => { $('pauseMenu').classList.add('hidden'); if (lastPlayed) play(lastPlayed); };
@@ -725,5 +826,5 @@ renderDiff();
 })();
 
 // expose a tiny hook for automated tests
-window.__ll = { genChart, get game() { return game; } };
+window.__ll = { genChart, fuzzy, get game() { return game; } };
 })();

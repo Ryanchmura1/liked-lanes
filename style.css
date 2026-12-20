@@ -31,14 +31,14 @@ button:focus-visible,.btn:focus-visible{outline:3px solid var(--cyan);outline-of
 .seg{display:flex;background:rgba(255,255,255,.08);border-radius:12px;padding:3px}
 .seg button{min-height:38px;padding:0 12px;font-size:14px;background:none;border-radius:10px}
 .seg button.on{background:var(--pink)}
-#tracks{list-style:none;margin:0;padding:8px 12px}
-#tracks li{display:flex;gap:12px;align-items:center;padding:8px;border-radius:14px;cursor:pointer}
-#tracks li:active{background:rgba(255,255,255,.08)}
-#tracks img{width:56px;height:56px;border-radius:10px;object-fit:cover;flex:none;background:#222}
-#tracks .t{flex:1}
-#tracks .n{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#tracks .a{color:var(--dim);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#tracks .b{font:700 20px "Chakra Petch",sans-serif;width:36px;text-align:center;color:var(--amber)}
+.tracklist{list-style:none;margin:0;padding:8px 12px}
+.tracklist li{display:flex;gap:12px;align-items:center;padding:8px;border-radius:14px;cursor:pointer}
+.tracklist li:active{background:rgba(255,255,255,.08)}
+.tracklist img{width:56px;height:56px;border-radius:10px;object-fit:cover;flex:none;background:#222}
+.tracklist .t{flex:1}
+.tracklist .n{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tracklist .a{color:var(--dim);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tracklist .b{font:700 20px "Chakra Petch",sans-serif;width:36px;text-align:center;color:var(--amber)}
 .settings{margin-top:18px;background:var(--card);border-radius:14px;padding:12px 14px}
 .settings summary{font-weight:600;cursor:pointer;min-height:28px}
 #game{overflow:hidden;touch-action:none}
@@ -67,3 +67,14 @@ button:focus-visible,.btn:focus-visible{outline:3px solid var(--cyan);outline-of
 @media (prefers-reduced-motion:reduce){.ring.pulse{animation:none}}
 .embed .spotify-only{display:none}body:not(.embed) .embed-only{display:none}
 .settings input[type=text]{margin:10px 0 0}
+.searchrow{flex:1 1 100%;order:3}
+#search{width:100%;font:16px Inter,sans-serif;padding:11px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.18);background:rgba(0,0,0,.35);color:var(--ink);-webkit-user-select:text;user-select:text}
+.libhead .seg{order:2}
+.sr{justify-content:space-between;margin:10px 0 0}
+.sr button{min-height:36px;font-size:14px}
+.tracklist li.sec{display:block;cursor:default;font:700 15px "Chakra Petch",sans-serif;color:var(--amber);padding:14px 8px 4px}
+.pills{display:flex;gap:8px;margin-top:6px}
+.pill{min-height:40px;min-width:64px;padding:0 10px;border-radius:12px;font:700 14px "Chakra Petch",sans-serif;background:rgba(255,255,255,.08);border:2px solid transparent}
+.pill.easy{border-color:#20d5ff88}.pill.normal{border-color:#ffb02088}.pill.hard{border-color:#ff3d7f88}
+@media(max-width:380px){.pill{min-width:52px}}
+.tracklist li{align-items:flex-start}.tracklist img{width:72px;height:72px}
