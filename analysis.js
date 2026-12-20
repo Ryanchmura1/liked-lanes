@@ -113,7 +113,7 @@ function analyze(audioBuffer) {
     const v = sm[f];
     if (v < sm[f - 1] || v < sm[f + 1] || v < sm[f - 2] || v < sm[f + 2]) continue;
     let s = 0, n = 0; for (let i = Math.max(0, f - W); i < Math.min(frames, f + W); i++) { s += sm[i]; n++; }
-    if (v < s / n * 1.25 + 0.06) continue;
+    if (v < s / n * 1.05 + 0.025) continue;
     if (f - lastF < FPS * 0.05) continue;
     lastF = f;
     // sustain: how long mid-band energy stays near its level just after the onset
@@ -135,9 +135,10 @@ function analyze(audioBuffer) {
 
 // ---- chart from analysis ----
 const LEVELS = {
-  easy:   { lanes: 3, snap: 0.5,  gap: 0.98, keep: 0.45, holdBeats: 1.5, chord: 0 },
-  normal: { lanes: 3, snap: 0.5,  gap: 0.48, keep: 0.75, holdBeats: 1,   chord: 0.03 },
-  hard:   { lanes: 4, snap: 0.25, gap: 0.24, keep: 0.95, holdBeats: 1,   chord: 0.09 },
+  // perBeat: target note density; gap: minimum spacing in beats
+  easy:   { lanes: 3, snap: 0.5,  gap: 0.98, perBeat: 0.5,  holdBeats: 2,   holdMax: 0.12, chord: 0 },
+  normal: { lanes: 3, snap: 0.5,  gap: 0.48, perBeat: 0.95, holdBeats: 1.5, holdMax: 0.12, chord: 0.03 },
+  hard:   { lanes: 4, snap: 0.25, gap: 0.24, perBeat: 1.6,  holdBeats: 1.5, holdMax: 0.1,  chord: 0.08 },
 };
 function chart(an, diff, startMs) {
   const L = LEVELS[diff], P = an.period, ph = an.phase;
@@ -151,10 +152,11 @@ function chart(an, diff, startMs) {
   // strongest first, keeping the top share; strong beats get a small bonus
   for (const o of cand) o.score = o.s * (o.beat % 1 === 0 ? 1.15 : 1) * (o.beat % 2 === 0 ? 1.05 : 1);
   const sorted = [...cand].sort((a, b) => b.score - a.score);
-  const keepN = Math.round(sorted.length * L.keep);
+  const span = Math.max(1, (an.duration - startMs) / P);
+  const target = Math.round(span * L.perBeat);
   const picked = [];
   const taken = t => picked.some(p => Math.abs(p.t - t) < minGap - 1);
-  for (const o of sorted.slice(0, keepN)) if (!taken(o.t)) picked.push(o);
+  for (const o of sorted) { if (picked.length >= target) break; if (!taken(o.t)) picked.push(o); }
   picked.sort((a, b) => a.t - b.t);
   // fill long silences on the beat so the player is never idle for more than 2 bars
   for (let i = 0; i + 1 < picked.length; i++) {
@@ -168,7 +170,8 @@ function chart(an, diff, startMs) {
   const sortedH = [...h].sort((a, b) => a - b);
   const q = v => { let lo = 0, hi = sortedH.length; while (lo < hi) { const m = (lo + hi) >> 1; if (sortedH[m] < v) lo = m + 1; else hi = m; } return lo / sortedH.length; };
   const notes = [];
-  let prevLane = -1, prevT = -1e9, prevH = 0, run = 0;
+  let prevLane = -1, prevT = -1e9, prevH = 0, run = 0, holds = 0;
+  const chordMin = L.chord ? pct(picked.map(p => p.s), 1 - L.chord) : Infinity;
   picked.forEach((o, i) => {
     let lane = Math.min(L.lanes - 1, Math.floor(q(h[i]) * L.lanes));
     if (o.fill) lane = prevLane < 0 ? 1 : (prevLane + 1) % L.lanes;
@@ -184,13 +187,14 @@ function chart(an, diff, startMs) {
     // holds on sustained notes
     const next = picked[i + 1];
     const room = next ? next.t - o.t : Infinity;
-    if (o.sus >= P * L.holdBeats && room > P * L.holdBeats) {
+    if (o.sus >= P * L.holdBeats && room > P * L.holdBeats && holds < picked.length * L.holdMax) {
+      holds++;
       const len = Math.min(o.sus, room - P * 0.5, P * 3);
       n.len = Math.max(0, Math.round(len / (P * 0.25)) * P * 0.25);
     }
     notes.push(n);
     // chords on big hits that are on the beat
-    if (L.chord && o.beat % 1 === 0 && o.s >= pct(picked.map(p => p.s), 1 - L.chord) && !n.len) {
+    if (L.chord && o.beat % 1 === 0 && o.s >= chordMin && !n.len) {
       notes.push({ time: o.t, lane: (lane + Math.floor(L.lanes / 2)) % L.lanes, len: 0 });
     }
     prevLane = lane; prevT = o.t; prevH = h[i];
