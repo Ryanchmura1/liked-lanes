@@ -139,3 +139,13 @@ body.skin-lcd{font-size:21px;background:#141414}
 @media (prefers-reduced-motion:reduce){.ring.pulse{animation:none}.spinner{animation-duration:3s}.badge.live{animation:none}}
 .embed .spotify-only,.embed #gearBtn2+*{}
 .embed .spotify-only{display:none}body:not(.embed) .embed-only{display:none}
+.builder summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center;min-height:32px}
+.builder summary::-webkit-details-marker{display:none}
+.builder summary::after{content:'›';font-size:22px;color:var(--dim);transition:transform .2s}
+.builder[open] summary::after{transform:rotate(90deg)}
+.builder summary b{flex:1}.builder summary .small{margin-right:10px}
+.filebtn{display:flex;align-items:center;justify-content:center;min-height:48px;border-radius:14px;font-weight:700;cursor:pointer;margin:8px 0 4px}
+.filebtn input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.bdlisten{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.tag{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:2px 7px;border-radius:99px;vertical-align:middle;color:#06050d;background:var(--cyan)}
+.skin-lcd .tag{border-radius:2px;background:var(--ink-lcd)}

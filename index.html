@@ -15,7 +15,7 @@
 <link rel="icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Inter:wght@400;600&family=VT323&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <div id="bg"></div>
@@ -77,16 +77,22 @@
     <ul id="searchList" class="tracklist"></ul>
   </div>
   <p class="small pad" id="modeNote"></p>
-  <div id="builder" class="card builder full-only">
-    <div class="row bdtop"><b id="bdCount">0 of 0 full levels ready</b><button id="bdToggle" class="primary small-btn">Start building</button></div>
-    <label for="bdDevice">Play songs on</label>
-    <div class="row"><select id="bdDevice"></select><button id="bdRefresh" class="ghost" aria-label="Refresh speakers">↻</button></div>
-    <div id="bdLive" class="hidden">
-      <div class="lsprog"><i id="bdBar"></i></div>
-      <div class="row lsrow"><span class="small">Mic</span><div class="lsmeter"><i id="bdMeter"></i></div></div>
+  <details id="builder" class="card builder full-only">
+    <summary><b>Exact levels</b> <span id="bdCount" class="small">0 of 0</span></summary>
+    <p class="small">Every song already has a quick level read from its preview. For an exact one built from the whole song:</p>
+    <label class="filebtn primary"><input id="fileIn" type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac" multiple>Add from my music files</label>
+    <p id="fileNote" class="small">Silent. Pick songs you own; each is matched to your likes by name and length.</p>
+    <div class="bdlisten">
+      <div class="row bdtop"><b>Or listen with the mic</b><button id="bdToggle" class="ghost small-btn">Start</button></div>
+      <p class="small">Plays each song out loud once on the speaker you pick.</p>
+      <div class="row"><select id="bdDevice" aria-label="Play songs on"></select><button id="bdRefresh" class="ghost" aria-label="Refresh speakers">↻</button></div>
+      <div id="bdLive" class="hidden">
+        <div class="lsprog"><i id="bdBar"></i></div>
+        <div class="row lsrow"><span class="small">Mic</span><div class="lsmeter"><i id="bdMeter"></i></div></div>
+      </div>
+      <p id="bdNow" class="small"></p>
     </div>
-    <p id="bdNow" class="small"></p>
-  </div>
+  </details>
   <p class="small pad" id="libStatus">Loading your likes…</p>
   <ul id="tracks" class="tracklist"></ul>
   <div class="pad">
@@ -160,7 +166,7 @@
     <p id="resBest" class="small"></p>
     <button id="againBtn" class="primary">Play again</button>
     <button id="backBtn" class="ghost">Back to likes</button>
-    <button id="relisten" class="ghost wide full-only">Re-listen to rebuild this full level</button>
+    <button id="relisten" class="ghost wide full-only">Remove this exact level</button>
   </div>
 </section>
 
@@ -174,8 +180,8 @@
   </div>
 </div>
 
-<script src="analysis.js?v=5"></script>
-<script src="render.js?v=5"></script>
-<script src="app.js?v=5"></script>
+<script src="analysis.js?v=6"></script>
+<script src="render.js?v=6"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

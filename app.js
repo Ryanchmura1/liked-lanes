@@ -437,6 +437,15 @@ class Game {
       this.state = 'play';
       return;
     }
+    // full song without an exact level: read the 30s clip silently, then
+    // stretch its patterns across the song once a few taps find the beat
+    if (this.mode === 'full') {
+      $('loading').classList.remove('hidden'); $('loadText').textContent = 'Reading the song…';
+      try { this.auto = (await loadClip(this.track)).an; }
+      catch (e) { $('loading').classList.add('hidden'); await dialog('Couldn\'t build this level', 'No preview of this song was found to read. Add it from your music files, or use Listen to build it.'); return quit(); }
+      $('loading').classList.add('hidden');
+      if (this.state === 'done') return;
+    }
     // beat-only modes need the tap-along lock
     this.clock = this.mode === 'tap' ? new ManualClock() : new SpotifyClock(this.track);
     this.duration = this.track.duration_ms;
@@ -445,14 +454,16 @@ class Game {
     $('countHint').textContent = 'Then tap anywhere on the beat 6 times.';
     $('countin').classList.remove('hidden');
     const bpm = store.get('bpm', {})[this.track.id];
-    this.bpm = bpm || 0;
+    this.bpm = this.auto ? this.auto.bpm : bpm || 0;
+    this.need = this.auto ? 4 : 6;
+    $('countHint').textContent = 'Then tap anywhere on the beat ' + this.need + ' times.';
     const ok = await this.clock.start(); if (!ok) return quit();
     $('countTitle').textContent = 'Tap anywhere on the beat';
     this.state = 'countin';
   }
   t() { return this.clock ? this.clock.now() - settings.offset : -LEAD_IN; }
   noteTime(n) { return n.time + this.correction; }
-  // tap-along lock: fit tempo and phase to the player's taps
+  // tap-along lock: fit tempo and phase to the player's taps (t: performance.now())
   countTap(t) {
     this.taps.push(t);
     $('ring').classList.remove('pulse'); void $('ring').offsetWidth; $('ring').classList.add('pulse');
@@ -461,24 +472,32 @@ class Game {
     const iv = taps.slice(1).map((x, i) => x - taps[i]);
     if (iv[iv.length - 1] > 1600) { this.taps = [t]; return; }
     const m = median(iv);
-    $('countHint').textContent = `${taps.length}/6 taps · ${Math.round(60000 / m)} BPM`;
-    if (taps.length < 6 || iv.some(x => Math.abs(x - m) > m * 0.15)) return;
+    $('countHint').textContent = `${taps.length}/${this.need} taps · ${Math.round(60000 / m)} BPM`;
+    if (taps.length < this.need || iv.some(x => Math.abs(x - m) > m * 0.15)) return;
     let period = m;
     if (this.bpm) {
       const cands = [1, 2, 0.5].map(k => 60000 / (this.bpm * k));
       const best = cands.reduce((a, b) => Math.abs(b - m) < Math.abs(a - m) ? b : a);
       if (Math.abs(best - m) < m * 0.08) period = best;
+      else if (this.auto) { this.taps = []; $('countHint').textContent = `That was ${Math.round(60000 / m)} BPM. This song is ${Math.round(this.bpm)}: try again with the kick drum.`; return; }
     } else {
       const n = taps.length, mx = (n - 1) / 2, my = taps.reduce((a, b) => a + b) / n;
       period = taps.reduce((a, x, i) => a + (i - mx) * (x - my), 0) / taps.reduce((a, _, i) => a + (i - mx) ** 2, 0);
     }
     const t0 = taps[0];
-    const phase = taps.reduce((a, x) => a + (x - t0 - Math.round((x - t0) / period) * period), 0) / taps.length + t0;
+    let phase = taps.reduce((a, x) => a + (x - t0 - Math.round((x - t0) / period) * period), 0) / taps.length + t0;
     this.period = period; this.phase = phase; this.correction = 0;
     const last = Math.round((taps[taps.length - 1] - phase) / period);
+    // taps are timed on the device clock, so Spotify sync corrections made
+    // while tapping don't bend the beat; move the result onto the song clock now
+    phase += this.t() - performance.now(); this.phase = phase;
     const startBeat = last + Math.max(4, Math.ceil((this.cfg.approach + 500) / period));
     const endBeat = Math.floor((this.duration - 2500 - phase) / period);
-    this.notes = genChart(this.track.id, this.diff, startBeat, endBeat, this.lanes)
+    // a clip's beat is the song's beat; taps at half or double time still line up
+    const per = this.auto ? this.auto.period : period, k = period / per;
+    const src = this.auto ? LLAnalysis.stretch(this.auto, this.diff, this.duration - phase, this.lanes).map(n => ({ ...n, beat: n.beat / k, len: n.len / k }))
+      : genChart(this.track.id, this.diff, startBeat, endBeat, this.lanes);
+    this.notes = src.filter(n => n.beat >= startBeat && n.beat + n.len < endBeat)
       .map(n => ({ time: phase + n.beat * period, len: n.len * period, lane: n.lane, state: 0 }));
     this.total = this.notes.length;
     this.clock.lock();
@@ -487,7 +506,7 @@ class Game {
   }
   press(lane, id) {
     this.pressed[lane] = 1; this.pressAt[lane] = performance.now();
-    if (this.state === 'countin') { this.countTap(this.t()); return; }
+    if (this.state === 'countin') { this.countTap(performance.now()); return; }
     if (this.state !== 'play') return;
     const now = this.t();
     let best = null, bd = 1e9;
@@ -687,11 +706,42 @@ async function startBuilder() {
   builder.running = false; closeMic(); renderBuilder();
 }
 function stopBuilder() { builder.running = false; renderBuilder(); }
+
+// Exact levels from music files the player owns: decoded and analyzed here,
+// silently, then matched to a liked song by title and length. Spotify still
+// plays the song in the game; only the level is kept.
+async function importFiles(files) {
+  const note = $('fileNote'), ok = [], miss = [];
+  let i = 0;
+  for (const f of files) {
+    note.textContent = `Reading ${f.name} (${++i} of ${files.length})…`;
+    let buf;
+    try { buf = await LLAnalysis.decode(await f.arrayBuffer()); } catch { miss.push(f.name + ' (couldn\'t open)'); continue; }
+    const durMs = buf.duration * 1000;
+    const name = f.name.replace(/\.[^.]+$/, '').replace(/^\d+[\s.\-_]+/, '').replace(/_/g, ' ');
+    let best = null, bs = 0;
+    for (const tr of [...tracks, ...searchResults]) {
+      const sc = fuzzy(tr.name, name), dd = Math.abs(tr.duration_ms - durMs);
+      const fit = (sc >= 0.8 && dd < 8000) || (sc >= 0.95 && dd < 30000) ? sc + (dd < 3000 ? 0.3 : 0.1) + 0.05 * fuzzy(artistsOf(tr), name) : 0;
+      if (fit > bs) { bs = fit; best = tr; }
+    }
+    if (!best) { miss.push(f.name + ' (not in your loaded likes)'); continue; }
+    await sleep(30);
+    try {
+      const an = LLAnalysis.analyze(buf);
+      await idb.set(best.id, { v: 1, src: 'file', bpm: an.bpm, period: an.period, phase: an.phase, duration: an.duration, onsets: an.onsets, at: Date.now() });
+      markListened(best.id, true);
+      const bpm = store.get('bpm', {}); bpm[best.id] = Math.round(an.bpm); store.set('bpm', bpm);
+      ok.push(best.name); renderTracks(); renderBuilder();
+    } catch { miss.push(f.name + ' (couldn\'t analyze)'); }
+  }
+  note.textContent = (ok.length ? `Exact levels ready: ${ok.join(', ')}.` : 'No levels added.') + (miss.length ? ` Skipped: ${miss.join('; ')}.` : '');
+}
 function renderBuilder() {
   if (!$('builder')) return;
   const ready = tracks.filter(t => listened.has(t.id)).length;
-  $('bdCount').textContent = `${ready} of ${tracks.length} full levels ready`;
-  $('bdToggle').textContent = builder.running ? 'Pause building' : ready < tracks.length ? 'Start building' : 'All built';
+  $('bdCount').textContent = `${ready} of ${tracks.length}`;
+  $('bdToggle').textContent = builder.running ? 'Pause' : ready < tracks.length ? 'Start' : 'All built';
   $('bdToggle').disabled = !builder.running && ready >= tracks.length && tracks.length > 0;
   const rec = builder.cur;
   if (rec) {
@@ -700,7 +750,7 @@ function renderBuilder() {
     $('bdBar').style.width = Math.min(100, pos / rec.track.duration_ms * 100) + '%';
     $('bdMeter').style.width = Math.min(100, rec.level * 900) + '%';
   } else {
-    $('bdNow').textContent = builder.msg || (builder.running ? 'Starting the next song…' : 'Plays each song once and listens with the mic. Keep this screen open and the phone near the speaker.');
+    $('bdNow').textContent = builder.msg || (builder.running ? 'Starting the next song…' : 'Keep this screen open and the phone near the speaker.');
     $('bdBar').style.width = '0'; $('bdMeter').style.width = '0';
   }
   $('bdLive').classList.toggle('hidden', !rec);
@@ -729,7 +779,7 @@ function renderSegs() {
   if ($('builder')) $('builder').classList.toggle('hidden', playMode !== 'full');
   document.querySelectorAll('#groupSeg button').forEach(b => { b.classList.toggle('on', b.dataset.g === groupBy); b.setAttribute('aria-checked', b.dataset.g === groupBy); });
   document.querySelectorAll('#modeSeg button').forEach(b => { b.classList.toggle('on', b.dataset.m === playMode); b.setAttribute('aria-checked', b.dataset.m === playMode); });
-  $('modeNote').textContent = playMode === 'clip' ? 'Notes are built from the real audio of a 30-second clip, played right here.' : 'Whole songs through Spotify (Premium). Each song is listened to once with the mic, then its full level is built from the real audio.';
+  $('modeNote').textContent = playMode === 'clip' ? 'Notes are built from the real audio of a 30-second clip, played right here.' : 'Whole songs through Spotify (Premium). Levels are read silently from each song\'s preview and stretched over the full song; tap the beat 4 times to sync. Songs marked Exact were built from the whole song.';
 }
 
 function trackRow(tr, best) {
@@ -743,18 +793,17 @@ function trackRow(tr, best) {
   const bpm = store.get('bpm', {})[tr.id];
   a.textContent = artistsOf(tr) + (bpm ? ' · ' + bpm + ' BPM' : '');
   const pills = document.createElement('div'); pills.className = 'pills';
-  const locked = playMode === 'full' && !listened.has(tr.id);
-  if (locked) {
+  const st = builder.status[tr.id], exact = listened.has(tr.id);
+  const noClip = clipCache[tr.id] && clipCache[tr.id].none && !hasClip(tr);
+  if (playMode === 'full' && !exact && (noClip || st === 'building')) {
     li.classList.add('locked');
-    const st = builder.status[tr.id];
     const badge = document.createElement('span'); badge.className = 'badge' + (st === 'building' ? ' live' : '');
-    badge.textContent = st === 'building' ? 'Listening now…' : st === 'failed' ? 'Couldn\'t build' : 'Waiting to be built';
-    const clip = document.createElement('button'); clip.className = 'pill clipbtn'; clip.textContent = 'Play 30s clip';
-    clip.addEventListener('click', e => { e.stopPropagation(); play(tr, diff, 'clip'); });
-    pills.append(badge, clip);
+    badge.textContent = st === 'building' ? 'Listening now…' : st === 'failed' ? 'Couldn\'t build' : 'No preview to read: add your file';
+    pills.append(badge);
     t.append(n, a, pills); li.append(img, t);
     return li;
   }
+  if (playMode === 'full' && exact) { const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = 'Exact'; n.append(' ', tag); }
   for (const d of ['easy', 'normal', 'hard']) {
     const b = document.createElement('button'); b.className = 'pill ' + d;
     const g = (best[tr.id + '|' + d + '|' + playMode] || {}).grade;
@@ -800,6 +849,14 @@ async function fillGenres() {
 }
 
 // Walk through your likes, newest first, keeping songs that have a playable clip, until there are 20 more.
+// full mode lists every like at once; look up previews behind the scenes so
+// songs with nothing to read can be flagged
+const prefetch = []; let prefetching = false;
+async function runPrefetch() {
+  if (prefetching) return; prefetching = true;
+  while (prefetch.length) { const tr = prefetch.shift(); if (!clipCache[tr.id]) { await findClip(tr).catch(() => null); renderTracks(); } }
+  prefetching = false;
+}
 let loadingLikes = false;
 async function loadLikes(more) {
   if (loadingLikes) return; loadingLikes = true;
@@ -818,6 +875,7 @@ async function loadLikes(more) {
         if (!tr || !tr.id || tr.is_local) continue;
         if (tracks.length >= goal) break;
         if (playMode === 'full' || await findClip(tr)) {
+          if (playMode === 'full' && !clipCache[tr.id]) prefetch.push(tr);
           tracks.push(tr); renderTracks();
           $('libStatus').textContent = `Finding songs with playable audio… ${tracks.length}/${goal}`;
         } else skipped++;
@@ -832,7 +890,7 @@ async function loadLikes(more) {
     renderTracks();
     renderBuilder();
     fillGenres();
-    if (!builder.deviceId) refreshDevices();
+    runPrefetch();
   } catch (e) { $('libStatus').textContent = 'Could not load your likes: ' + e.message; $('moreBtn').classList.remove('hidden'); }
   finally { loadingLikes = false; }
 }
@@ -871,7 +929,7 @@ async function runSearch(q) {
 
 async function play(track, d, mode) {
   if (d) { diff = d; store.set('diff', d); }
-  if (builder.running) { stopBuilder(); builder.msg = 'Paused while you play. Tap Start building to carry on.'; }
+  if (builder.running) { stopBuilder(); builder.msg = 'Paused while you play. Tap Start under Exact levels to carry on.'; }
   audioCtx();                       // unlock audio inside the tap
   if (game) game.destroy(false);
   lastPlayed = track;
@@ -879,8 +937,7 @@ async function play(track, d, mode) {
   const im = track.album.images; setBg(im.length ? im[0].url : '');
   let level = null;
   if (lastMode === 'full') {
-    level = await idb.get(track.id);
-    if (!level) { game = null; dialog('Not built yet', 'This song\'s full level hasn\'t been built yet. Start the builder on the song list, or play its 30-second clip.'); return; }
+    level = listened.has(track.id) ? await idb.get(track.id) : null;
   }
   game = new Game(track, diff, lastMode);
   game.level = level;
@@ -942,7 +999,8 @@ $('hitSounds').onchange = e => { settings.hitSounds = e.target.checked; store.se
 $('bdToggle').onclick = () => builder.running ? stopBuilder() : startBuilder();
 $('bdDevice').onchange = e => { builder.deviceId = e.target.value; store.set('buildDevice', builder.deviceId); };
 $('bdRefresh').onclick = refreshDevices;
-$('relisten').onclick = async () => { if (!lastPlayed) return; await idb.del(lastPlayed.id); markListened(lastPlayed.id, false); delete builder.status[lastPlayed.id]; quit(); builder.msg = 'Queued to rebuild. Tap Start building.'; renderBuilder(); };
+$('fileIn').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) importFiles(fs); };
+$('relisten').onclick = async () => { if (!lastPlayed) return; await idb.del(lastPlayed.id); markListened(lastPlayed.id, false); delete builder.status[lastPlayed.id]; quit(); builder.msg = 'Removed the exact level. Add the file again or tap Start to rebuild.'; renderBuilder(); };
 
 // ---- settings: look, colours, mode, sign-in sharing ----
 function applyLook() {

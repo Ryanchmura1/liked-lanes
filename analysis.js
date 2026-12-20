@@ -131,7 +131,30 @@ function analyzeSamples(x) {
   // energy curve for visuals (0..1, 30 per second)
   const emax = pct(rms, 0.98) || 1, energy = [];
   for (let f = 0; f < frames; f += Math.round(FPS / 30)) energy.push(Math.min(1, rms[f] / emax));
-  return { bpm: 60000 / period, period, phase: ((phase % period) + period) % period, onsets, energy, duration: x.length / SR * 1000 };
+  const fit = refine(onsets, period, ((phase % period) + period) % period);
+  return { bpm: 60000 / fit.period, period: fit.period, phase: fit.phase, onsets, energy, duration: x.length / SR * 1000 };
+}
+
+// Sharpen the tempo: fit a straight line through the strong onsets that sit on
+// the beat grid, and snap to a whole BPM when it is that close (most songs are
+// produced at one). The grid is kept where it was in the middle of the audio.
+// A full-length level needs this: 0.1% tempo error drifts ~200 ms over a song.
+function refine(onsets, period, phase) {
+  let P = period, ph = phase;
+  if (onsets.length < 16) return { period: P, phase: ph };
+  const cut = pct(onsets.map(o => o.s), 0.4), strong = onsets.filter(o => o.s >= cut);
+  const fitPts = () => strong.map(o => { const k = Math.round((o.t - ph) / P); return [k, o.t - ph - k * P]; }).filter(([, r]) => Math.abs(r) < P * 0.12);
+  for (let it = 0; it < 3; it++) {
+    const pts = fitPts(); if (pts.length < 12) break;
+    const n = pts.length, mk = pts.reduce((a, p) => a + p[0], 0) / n, mr = pts.reduce((a, p) => a + p[1], 0) / n;
+    const sxx = pts.reduce((a, p) => a + (p[0] - mk) ** 2, 0); if (sxx < 1) break;
+    const slope = pts.reduce((a, p) => a + (p[0] - mk) * (p[1] - mr), 0) / sxx;
+    if (Math.abs(slope) > P * 0.01) break;
+    ph -= slope * mk; P += slope;           // same grid position at the centre beat mk
+  }
+  const bpm = 60000 / P, whole = Math.round(bpm);
+  if (Math.abs(bpm - whole) < 0.2) { const kc = (onsets[onsets.length - 1].t - ph) / P / 2, nP = 60000 / whole; ph += kc * (P - nP); P = nP; }
+  return { period: P, phase: ((ph % P) + P) % P };
 }
 
 // ---- chart from analysis ----
@@ -205,5 +228,43 @@ function chart(an, diff, startMs) {
   return notes.filter(n => { if (n.time <= busy[n.lane]) return false; if (n.len) busy[n.lane] = n.time + n.len + 60; return true; });
 }
 
-window.LLAnalysis = { decode, analyze, analyzeSamples, chart, LEVELS, SR };
+// ---- a whole-song level from a short clip ----
+// The clip's chart is cut into 16-beat phrases. Busy phrases stand in for
+// choruses and lighter ones for verses, laid out over the song's length in a
+// typical pop shape (intro, verse, chorus, verse, chorus, bridge, choruses,
+// outro). Returns notes in beats from the song's first beat.
+function stretch(an, diff, songMs, lanes) {
+  const P = an.period, ph = an.phase;
+  const notes = chart(an, diff, 0).map(n => ({ b: Math.round((n.time - ph) / P * 4) / 4, lane: n.lane, len: n.len / P }));
+  let size = 16;
+  const whole = s => Math.floor((an.duration - ph - P * 0.5) / P / s);
+  if (whole(16) < 1) size = 8;
+  const phrases = [];
+  for (let p = 0; p < Math.max(1, whole(size)); p++) {
+    const ns = notes.filter(n => n.b >= p * size && n.b < (p + 1) * size).map(n => ({ b: n.b - p * size, lane: n.lane, len: Math.min(n.len, size - (n.b - p * size) - 0.5) }));
+    if (ns.length >= 2) phrases.push(ns);
+  }
+  if (!phrases.length) return [];
+  const byDensity = [...phrases].sort((a, b) => b.length - a.length);
+  const half = Math.ceil(byDensity.length / 2);
+  const A = byDensity.slice(0, half), B = byDensity.length > 1 ? byDensity.slice(half) : A;
+  const light = ns => ns.filter(n => n.b % 1 === 0).filter((n, i, arr) => i === 0 || n.b - arr[i - 1].b >= 2 || arr.length < 6);
+  const total = Math.floor((songMs - ph - 2500) / P / size);
+  if (total < 1) return [];
+  const mid = 'BBAABBAALLAAAA', plan = ['I'];
+  for (let i = 0; plan.length < total - 1; i++) plan.push(i < mid.length ? mid[i] : 'BBAA'[(i - mid.length) % 4]);
+  if (total > 1) plan.push('O');
+  const used = { A: 0, B: 0 }, out = [];
+  plan.forEach((kind, p) => {
+    const cls = kind === 'A' || kind === 'O' ? 'A' : 'B', list = cls === 'A' ? A : B;
+    const k = used[cls]++, src = list[k % list.length];
+    const flip = Math.floor(k / list.length) % 2 === 1;
+    const ns = kind === 'I' || kind === 'L' || kind === 'O' ? light(src) : src;
+    for (const n of ns) out.push({ beat: p * size + n.b, lane: Math.min(lanes - 1, flip ? lanes - 1 - n.lane : n.lane), len: n.len });
+  });
+  const busy = new Array(8).fill(-1);
+  return out.filter(n => { if (n.beat <= busy[n.lane]) return false; if (n.len) busy[n.lane] = n.beat + n.len + 0.25; return true; });
+}
+
+window.LLAnalysis = { decode, analyze, analyzeSamples, chart, stretch, LEVELS, SR };
 })();
