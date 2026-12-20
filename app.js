@@ -190,7 +190,8 @@ async function loadClip(tr) {
   const an = LLAnalysis.analyze(anBuf);
   const out = { buffer: playBuf, an };
   loaded.set(tr.id, out);
-  const bpm = store.get('bpm', {}); bpm[tr.id] = Math.round(an.bpm); store.set('bpm', bpm);
+  if (tr.id !== 'demo' && !tr.clipBuffer && !quick.has(tr.id)) saveQuick(tr.id, an).catch(() => {});
+  else { const bpm = store.get('bpm', {}); bpm[tr.id] = Math.round(an.bpm); store.set('bpm', bpm); }
   return out;
 }
 
@@ -441,7 +442,7 @@ class Game {
     // stretch its patterns across the song once a few taps find the beat
     if (this.mode === 'full') {
       $('loading').classList.remove('hidden'); $('loadText').textContent = 'Reading the song…';
-      try { this.auto = (await loadClip(this.track)).an; }
+      try { this.auto = (quick.has(this.track.id) && await idb.get(quickKey(this.track.id))) || (await loadClip(this.track)).an; }
       catch (e) { $('loading').classList.add('hidden'); await dialog('Couldn\'t build this level', 'No preview of this song was found to read. Add it from your music files, or use Listen to build it.'); return quit(); }
       $('loading').classList.add('hidden');
       if (this.state === 'done') return;
@@ -795,10 +796,11 @@ function trackRow(tr, best) {
   const pills = document.createElement('div'); pills.className = 'pills';
   const st = builder.status[tr.id], exact = listened.has(tr.id);
   const noClip = clipCache[tr.id] && clipCache[tr.id].none && !hasClip(tr);
-  if (playMode === 'full' && !exact && (noClip || st === 'building')) {
+  if (playMode === 'full' && !exact && !quick.has(tr.id)) {
     li.classList.add('locked');
-    const badge = document.createElement('span'); badge.className = 'badge' + (st === 'building' ? ' live' : '');
-    badge.textContent = st === 'building' ? 'Listening now…' : st === 'failed' ? 'Couldn\'t build' : 'No preview to read: add your file';
+    const now = prep.cur === tr.id || st === 'building';
+    const badge = document.createElement('span'); badge.className = 'badge' + (now ? ' live' : '');
+    badge.textContent = now ? 'Preparing…' : noClip ? 'No preview to read: add your file' : 'Waiting…';
     pills.append(badge);
     t.append(n, a, pills); li.append(img, t);
     return li;
@@ -849,13 +851,41 @@ async function fillGenres() {
 }
 
 // Walk through your likes, newest first, keeping songs that have a playable clip, until there are 20 more.
-// full mode lists every like at once; look up previews behind the scenes so
-// songs with nothing to read can be flagged
-const prefetch = []; let prefetching = false;
-async function runPrefetch() {
-  if (prefetching) return; prefetching = true;
-  while (prefetch.length) { const tr = prefetch.shift(); if (!clipCache[tr.id]) { await findClip(tr).catch(() => null); renderTracks(); } }
-  prefetching = false;
+// Silent preparer: as soon as the likes load, each song's preview is found,
+// decoded and analyzed in the background (nothing is played), and the result
+// is kept in IndexedDB so the song is ready on every later visit too.
+let quick = new Set(store.get('quick', []));
+const prep = { queue: [], busy: false, cur: null };
+const quickKey = id => 'q:' + id;
+async function saveQuick(id, an) {
+  await idb.set(quickKey(id), { bpm: an.bpm, period: an.period, phase: an.phase, duration: an.duration, onsets: an.onsets });
+  quick.add(id); store.set('quick', [...quick]);
+  const bpm = store.get('bpm', {}); bpm[id] = Math.round(an.bpm); store.set('bpm', bpm);
+}
+function queuePrep(list) { for (const tr of list) if (!quick.has(tr.id) && !prep.queue.includes(tr)) prep.queue.push(tr); runPrep(); }
+async function runPrep() {
+  if (prep.busy) return; prep.busy = true;
+  while (prep.queue.length) {
+    const tr = prep.queue.shift();
+    if (quick.has(tr.id)) continue;
+    prep.cur = tr.id; renderTracks(); renderPrep();
+    try {
+      const url = await findClip(tr);
+      if (url) {
+        const res = await fetch(url);
+        if (res.ok) { const an = LLAnalysis.analyze(await LLAnalysis.decode(await res.arrayBuffer())); await saveQuick(tr.id, an); }
+      }
+    } catch {}
+    prep.cur = null; renderTracks(); renderPrep();
+    await sleep(50);
+  }
+  prep.busy = false; renderPrep();
+}
+function renderPrep() {
+  if (playMode !== 'full' || !tracks.length) return;
+  const ready = tracks.filter(t => quick.has(t.id) || listened.has(t.id)).length;
+  const none = tracks.filter(t => !quick.has(t.id) && !listened.has(t.id) && clipCache[t.id] && clipCache[t.id].none).length;
+  $('libStatus').textContent = prep.busy ? `Preparing levels silently… ${ready} of ${tracks.length} ready` : `${ready} of ${tracks.length} songs ready` + (none ? ` (${none} had no preview to read)` : '') + '.';
 }
 let loadingLikes = false;
 async function loadLikes(more) {
@@ -875,7 +905,6 @@ async function loadLikes(more) {
         if (!tr || !tr.id || tr.is_local) continue;
         if (tracks.length >= goal) break;
         if (playMode === 'full' || await findClip(tr)) {
-          if (playMode === 'full' && !clipCache[tr.id]) prefetch.push(tr);
           tracks.push(tr); renderTracks();
           $('libStatus').textContent = `Finding songs with playable audio… ${tracks.length}/${goal}`;
         } else skipped++;
@@ -890,7 +919,7 @@ async function loadLikes(more) {
     renderTracks();
     renderBuilder();
     fillGenres();
-    runPrefetch();
+    queuePrep(tracks); renderPrep();
   } catch (e) { $('libStatus').textContent = 'Could not load your likes: ' + e.message; $('moreBtn').classList.remove('hidden'); }
   finally { loadingLikes = false; }
 }
@@ -922,6 +951,7 @@ async function runSearch(q) {
   remote = remote.map((tr, i) => ({ tr, s: fuzzy(q, label(tr)) - i * 0.01 })).sort((a, b) => b.s - a.s).map(x => x.tr);
   const seen = new Set();
   searchResults = [...local, ...remote].filter(t => !seen.has(t.id) && seen.add(t.id)).slice(0, 10);
+  queuePrep(searchResults);
   const exact = searchResults[0] && fuzzy(q, label(searchResults[0])) > 0.95;
   $('searchHead').textContent = !searchResults.length ? 'Nothing found. Try the artist name too.' : exact ? 'Results' : 'Did you mean one of these?';
   renderList($('searchList'), searchResults, null);
@@ -979,7 +1009,7 @@ $('connectBtn').onclick = login;
 $('demoBtn').onclick = $('demoBtn2').onclick = () => play(DEMO, diff, 'clip');
 $('moreBtn').onclick = () => loadLikes(true);
 $('groupSeg').onclick = e => { const g = e.target.dataset && e.target.dataset.g; if (!g) return; groupBy = g; store.set('groupBy', g); renderSegs(); renderTracks(); };
-$('modeSeg').onclick = e => { const m = e.target.dataset && e.target.dataset.m; if (!m || m === playMode) return; playMode = m; store.set('playMode2', m); renderSegs(); renderTracks(); };
+$('modeSeg').onclick = e => { const m = e.target.dataset && e.target.dataset.m; if (!m || m === playMode) return; playMode = m; store.set('playMode2', m); renderSegs(); renderTracks(); renderPrep(); };
 $('search').addEventListener('input', e => { clearTimeout(searchTimer); const v = e.target.value; searchTimer = setTimeout(() => runSearch(v), 350); });
 $('search').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(searchTimer); runSearch(e.target.value); e.target.blur(); } });
 $('clearSearch').onclick = () => { $('search').value = ''; runSearch(''); };
@@ -1042,6 +1072,19 @@ $('pasteSignin').onclick = async () => {
 };
 applyLook();
 renderSegs();
+
+// Pick up new versions by itself: Safari and home-screen apps can hold on to
+// an old page, so compare with version.json and reload onto a fresh URL.
+const VERSION = 7;
+async function checkVersion() {
+  if (EMBED || (game && game.state !== 'done')) return;
+  try {
+    const j = await (await fetch('version.json?t=' + Date.now(), { cache: 'no-store' })).json();
+    if (j.v > VERSION && !location.search.includes('code=')) location.replace(location.pathname + '?v=' + j.v);
+  } catch {}
+}
+checkVersion();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
 
 (async () => {
   if (EMBED) { document.body.classList.add('embed'); showScreen('setup'); return; }
