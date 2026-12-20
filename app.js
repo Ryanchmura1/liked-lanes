@@ -182,6 +182,16 @@ async function loadClip(tr) {
   return out;
 }
 
+/* ---------- 3b. full-song levels from Listen mode, kept in IndexedDB ---------- */
+const idb = (() => {
+  let dbp = null;
+  const open = () => dbp || (dbp = new Promise((ok, no) => { const r = indexedDB.open('liked-lanes', 1); r.onupgradeneeded = () => r.result.createObjectStore('levels'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }));
+  const run = (mode, fn) => open().then(db => new Promise((ok, no) => { const tx = db.transaction('levels', mode); const req = fn(tx.objectStore('levels')); tx.oncomplete = () => ok(req && req.result); tx.onerror = () => no(tx.error); }));
+  return { get: k => run('readonly', st => st.get(k)).catch(() => null), set: (k, v) => run('readwrite', st => st.put(v, k)), del: k => run('readwrite', st => st.delete(k)) };
+})();
+let listened = new Set(store.get('listened', []));
+const markListened = (id, on) => { if (on) listened.add(id); else listened.delete(id); store.set('listened', [...listened]); };
+
 /* ---------- 4. beat-only charts (full-song and tap-along modes) ---------- */
 const RHYTHMS = {
   easy: [[[0, 2], [0], [0, 2, 3]], [[0, 1, 2, 3], [0, 2, 3], [0, 1, 2]], [[0, 1, 2, 3], [0, 1, 2, 3], [0, 1, 2, 2.5, 3]]],
@@ -256,10 +266,10 @@ class ClipClock {
 // Full song: playback happens in the Spotify app; position is estimated here
 // and corrected from /me/player polls.
 class SpotifyClock {
-  constructor(track) { this.track = track; this.anchor = 0; this.paused = true; this.pausedAt = 0; this.locked = false; this.bias = 0; this.n = 0; this.stopped = false; this.ended = false; }
+  constructor(track, follow, deviceId) { this.track = track; this.follow = follow; this.deviceId = deviceId; this.anchor = 0; this.paused = true; this.pausedAt = 0; this.locked = false; this.bias = 0; this.n = 0; this.stopped = false; this.ended = false; }
   now() { return this.paused ? this.pausedAt : performance.now() - this.anchor; }
   async start() {
-    const dev = await findDevice();
+    const dev = this.deviceId ? { id: this.deviceId } : await findDevice();
     if (!dev) return false;
     const r = await api('/me/player/play?device_id=' + encodeURIComponent(dev.id), { method: 'PUT', body: JSON.stringify({ uris: [this.track.uri], position_ms: 0 }) });
     if (!r.ok && r.status !== 202) {
@@ -281,7 +291,8 @@ class SpotifyClock {
     if (!s.is_playing) { if (!this.paused) { this.pausedAt = s.progress_ms; this.paused = true; game && game.onExternalPause(); } return; }
     if (this.paused && game && game.state !== 'paused') { this.paused = false; this.anchor = mid - s.progress_ms + this.bias; }
     const off = s.progress_ms - (mid - this.anchor);
-    if (!this.locked) this.anchor -= this.n < 3 ? off : off * 0.4;
+    if (this.follow) this.anchor -= this.n < 3 ? off : Math.abs(off) > 400 ? off : off * 0.25;
+    else if (!this.locked) this.anchor -= this.n < 3 ? off : off * 0.4;
     else if (Math.abs(off - this.bias) > 500) this.anchor -= off - this.bias;
   }
   lock() { this.locked = true; this.bias = 0; }
@@ -402,6 +413,18 @@ class Game {
       this.state = 'play';
       return;
     }
+    // full song with a level built in Listen mode: no tap-along needed
+    if (this.mode === 'full' && this.level) {
+      const an = this.level;
+      this.period = an.period; this.phase = an.phase; this.energy = null; this.bpm = an.bpm;
+      this.notes = LLAnalysis.chart(an, this.diff, 1800).map(n => ({ ...n, state: 0 }));
+      this.total = this.notes.length; this.duration = this.track.duration_ms;
+      this.clock = new SpotifyClock(this.track, true);
+      if (this.sounds) { setAudioSession('ambient'); audioCtx(); }
+      const ok = await this.clock.start(); if (!ok) return quit();
+      this.state = 'play';
+      return;
+    }
     // beat-only modes need the tap-along lock
     this.clock = this.mode === 'tap' ? new ManualClock() : new SpotifyClock(this.track);
     this.duration = this.track.duration_ms;
@@ -468,7 +491,7 @@ class Game {
     this.award(j, lane, j === 'perfect' ? '' : err < 0 ? 'early' : 'late');
     best.state = best.len ? 1 : 2;
     if (best.len) this.held.set(id, best);
-    if (this.mode !== 'clip') this.correction += Math.max(-8, Math.min(8, err * 0.1));
+    if (this.mode !== 'clip') { const k = this.counts.perfect + this.counts.great + this.counts.good < 24 ? 15 : 8; this.correction += Math.max(-k, Math.min(k, err * 0.15)); }
     if (this.sounds) tick(j === 'perfect' ? 880 : 660);
   }
   release(id, lane) {
@@ -675,8 +698,103 @@ addEventListener('keydown', e => { if (!game || e.repeat) return; const l = KEYS
 addEventListener('keyup', e => { if (!game) return; const l = KEYS[game.lanes][e.key]; if (l != null) game.release('k' + e.key, l); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && game && game.mode === 'clip' && game.state === 'play') game.pause(); });
 
+/* ---------- 7b. Listen mode ----------
+   Spotify's audio can't be read by apps, so the game listens with the
+   microphone while the song plays (on this phone's speaker, or better, on
+   another speaker or computer), records it, and analyzes the recording like
+   a clip. The recording is mapped onto the song's timeline using Spotify's
+   playback position, then only the analysis is kept; the audio is discarded. */
+const listen = { track: null, rec: null };
+async function openListen(track) {
+  listen.track = track;
+  showScreen('listen');
+  $('lsTitle').textContent = track.name;
+  $('lsArtist').textContent = artistsOf(track);
+  const im = track.album.images; $('lsArt').src = im.length ? im[0].url : 'icon-192.png';
+  $('lsStatus').textContent = 'Play the song once while the game listens. Keep the room quiet and the volume up.';
+  $('lsStart').classList.remove('hidden'); $('lsStop').classList.add('hidden'); $('lsPlay').classList.add('hidden'); $('lsTime').textContent = ''; $('lsBar').style.width = '0';
+  const sel = $('lsDevice'); sel.textContent = '';
+  let devs = [];
+  try { const j = await apiJson('/me/player/devices'); devs = (j && j.devices) || []; } catch {}
+  if (!devs.length) { const o = document.createElement('option'); o.value = ''; o.textContent = 'No Spotify device found: open Spotify, then reopen this'; sel.appendChild(o); }
+  for (const d of devs) { const o = document.createElement('option'); o.value = d.id; o.textContent = d.name + ' (' + d.type.toLowerCase() + ')'; if (d.type !== 'Smartphone') o.selected = true; sel.appendChild(o); }
+}
+async function startListening() {
+  const tr = listen.track, devId = $('lsDevice').value;
+  if (!devId) { dialog('No speaker picked', 'Open the Spotify app on this phone or your computer so it shows up, then come back.', true); return; }
+  let stream;
+  try { setAudioSession('play-and-record'); stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
+  catch (e) { dialog('Microphone needed', 'Listen mode needs the microphone to hear the song. Allow it in Safari\'s settings for this site, then try again.'); return; }
+  const c = audioCtx();
+  const src = c.createMediaStreamSource(stream);
+  const proc = c.createScriptProcessor(4096, 1, 1);
+  const mute = c.createGain(); mute.gain.value = 0;
+  const step = Math.max(1, Math.floor(c.sampleRate / 22050));   // light decimation while recording
+  const rec = listen.rec = { stream, src, proc, mute, chunks: [], n: 0, rate: c.sampleRate / step, marks: [], level: 0, clock: new SpotifyClock(tr, true, devId), stopped: false };
+  proc.onaudioprocess = e => {
+    if (rec.stopped) return;
+    const d = e.inputBuffer.getChannelData(0), out = new Float32Array(Math.floor(d.length / step));
+    let e2 = 0;
+    for (let i = 0; i < out.length; i++) { let s = 0; for (let k = 0; k < step; k++) s += d[i * step + k]; out[i] = s / step; e2 += out[i] * out[i]; }
+    rec.chunks.push(out); rec.n += out.length;
+    rec.level = Math.max(rec.level * 0.85, Math.sqrt(e2 / out.length));   // smoothed peak
+    if (!rec.clock.paused) rec.marks.push([rec.clock.now(), rec.n / rec.rate * 1000]);
+  };
+  src.connect(proc); proc.connect(mute); mute.connect(c.destination);
+  $('lsStart').classList.add('hidden'); $('lsStop').classList.remove('hidden');
+  $('lsStatus').textContent = 'Starting the song…';
+  const ok = await rec.clock.start();
+  if (!ok) { stopListening(false); return; }
+  rec.started = performance.now();
+  const dur = tr.duration_ms;
+  const tickUI = () => {
+    if (rec.stopped) return;
+    const pos = rec.clock.now();
+    const fmt = ms => { const s = Math.max(0, Math.round(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+    $('lsTime').textContent = fmt(pos) + ' / ' + fmt(dur);
+    $('lsBar').style.width = Math.min(100, pos / dur * 100) + '%';
+    $('lsMeter').style.width = Math.min(100, rec.level * 900) + '%';
+    const quiet = performance.now() - rec.started > 4000 && rec.level < 0.004;
+    $('lsStatus').textContent = rec.clock.paused ? 'Spotify paused. If your phone stopped the music when the mic turned on, pick your computer or a speaker above and start again.'
+      : quiet ? 'It\'s very quiet. Turn the volume up, or play it on a nearby speaker.' : 'Listening… the level builds when the song ends.';
+    if (pos >= dur - 1500 || rec.clock.ended) { stopListening(true); return; }
+    requestAnimationFrame(tickUI);
+  };
+  tickUI();
+}
+async function stopListening(build) {
+  const rec = listen.rec; if (!rec || rec.stopped) return;
+  rec.stopped = true;
+  try { rec.proc.disconnect(); rec.src.disconnect(); rec.mute.disconnect(); } catch {}
+  rec.stream.getTracks().forEach(t => t.stop());
+  setAudioSession('playback');
+  await rec.clock.stop(true);
+  $('lsStop').classList.add('hidden');
+  if (!build || rec.n < rec.rate * 20) { $('lsStart').classList.remove('hidden'); $('lsStatus').textContent = build ? 'That was too short to build a level (needs 20 seconds or more).' : 'Stopped.'; return; }
+  $('lsStatus').textContent = 'Building the full level from what it heard…';
+  await sleep(30);
+  try {
+    // join and resample the recording to 22.05 kHz
+    const all = new Float32Array(rec.n); let o = 0; for (const ch of rec.chunks) { all.set(ch, o); o += ch.length; }
+    rec.chunks = [];
+    const outLen = Math.floor(all.length / rec.rate * LLAnalysis.SR), x = new Float32Array(outLen), r = rec.rate / LLAnalysis.SR;
+    for (let i = 0; i < outLen; i++) { const p = i * r, j = Math.floor(p), f = p - j; x[i] = all[j] * (1 - f) + (all[j + 1] || 0) * f; }
+    const an = LLAnalysis.analyzeSamples(x);
+    // recording time -> song time
+    const marks = rec.marks.filter(m => m[1] > 3000);
+    const offset = marks.length ? median(marks.map(m => m[0] - m[1])) : 0;
+    const level = { v: 1, bpm: an.bpm, period: an.period, phase: ((an.phase + offset) % an.period + an.period) % an.period, duration: an.duration + offset,
+      onsets: an.onsets.map(on => ({ ...on, t: on.t + offset })).filter(on => on.t > 0), at: Date.now() };
+    await idb.set(listen.track.id, level);
+    markListened(listen.track.id, true);
+    const bpm = store.get('bpm', {}); bpm[listen.track.id] = Math.round(an.bpm); store.set('bpm', bpm);
+    $('lsStatus').textContent = `Done: ${Math.round(an.bpm)} BPM, ${level.onsets.length} hits found. Your full level is ready.`;
+    $('lsPlay').classList.remove('hidden');
+  } catch (e) { $('lsStatus').textContent = 'Could not build the level: ' + e.message; $('lsStart').classList.remove('hidden'); }
+}
+
 /* ---------- 8. screens ---------- */
-const SCREENS = ['setup', 'library', 'game', 'results'];
+const SCREENS = ['setup', 'library', 'game', 'results', 'listen'];
 function showScreen(id) { SCREENS.forEach(s => $(s).classList.toggle('hidden', s !== id)); }
 function setBg(url) { $('bg').style.backgroundImage = url && /^https:\/\/i\.scdn\.co\//.test(url) ? `url("${url}")` : ''; }
 
@@ -697,7 +815,7 @@ function tempoOf(tr) { const b = store.get('bpm', {})[tr.id]; if (!b) return 'Te
 function renderSegs() {
   document.querySelectorAll('#groupSeg button').forEach(b => { b.classList.toggle('on', b.dataset.g === groupBy); b.setAttribute('aria-checked', b.dataset.g === groupBy); });
   document.querySelectorAll('#modeSeg button').forEach(b => { b.classList.toggle('on', b.dataset.m === playMode); b.setAttribute('aria-checked', b.dataset.m === playMode); });
-  $('modeNote').textContent = playMode === 'clip' ? 'Notes are built from the real audio of a 30-second clip, played right here.' : 'Plays the whole song in your Spotify app (Premium). Notes follow the beat only.';
+  $('modeNote').textContent = playMode === 'clip' ? 'Notes are built from the real audio of a 30-second clip, played right here.' : 'Whole songs through Spotify (Premium). Each song is listened to once with the mic, then its full level is built from the real audio.';
 }
 
 function trackRow(tr, best) {
@@ -709,7 +827,7 @@ function trackRow(tr, best) {
   const n = document.createElement('div'); n.className = 'n'; n.textContent = tr.name;
   const a = document.createElement('div'); a.className = 'a';
   const bpm = store.get('bpm', {})[tr.id];
-  a.textContent = artistsOf(tr) + (bpm ? ' · ' + bpm + ' BPM' : '');
+  a.textContent = artistsOf(tr) + (bpm ? ' · ' + bpm + ' BPM' : '') + (playMode === 'full' ? (listened.has(tr.id) ? ' · full level ready' : ' · needs one listen') : '');
   const pills = document.createElement('div'); pills.className = 'pills';
   for (const d of ['easy', 'normal', 'hard']) {
     const b = document.createElement('button'); b.className = 'pill ' + d;
@@ -830,7 +948,13 @@ async function play(track, d, mode) {
   lastPlayed = track;
   lastMode = mode || (track.manual ? 'tap' : track.id === 'demo' ? 'clip' : playMode);
   const im = track.album.images; setBg(im.length ? im[0].url : '');
+  let level = null;
+  if (lastMode === 'full') {
+    level = await idb.get(track.id);
+    if (!level) { game = null; return openListen(track); }
+  }
   game = new Game(track, diff, lastMode);
+  game.level = level;
   touchLane.clear();
   await game.start();
 }
@@ -848,6 +972,7 @@ function showResults(gm) {
   const acc = (c.perfect + c.great * 0.7 + c.good * 0.4) / judged;
   const grade = c.miss === 0 && c.great + c.good === 0 && judged > 1 ? 'S+' : acc >= 0.95 ? 'S' : acc >= 0.88 ? 'A' : acc >= 0.78 ? 'B' : acc >= 0.65 ? 'C' : 'D';
   $('grade').textContent = grade;
+  $('relisten').classList.toggle('hidden', gm.mode !== 'full' || !gm.level);
   $('resTitle').textContent = gm.track.name;
   $('resArtist').textContent = artistsOf(gm.track) + ' · ' + DIFF[gm.diff].label + ' · ' + (gm.mode === 'clip' ? 'clip' : gm.mode === 'full' ? 'full song' : 'tap-along');
   const st = [['Score', gm.score.toLocaleString()], ['Accuracy', (acc * 100).toFixed(1) + '%'], ['Max combo', gm.maxCombo], ['Perfect', c.perfect], ['Great', c.great], ['Good', c.good], ['Miss', c.miss], ['Notes', c.perfect + c.great + c.good + c.miss]];
@@ -885,6 +1010,11 @@ $('offset').value = settings.offset; $('offsetVal').textContent = settings.offse
 $('offset').oninput = e => { settings.offset = +e.target.value; store.set('offset', settings.offset); $('offsetVal').textContent = settings.offset + ' ms'; };
 $('hitSounds').checked = settings.hitSounds;
 $('hitSounds').onchange = e => { settings.hitSounds = e.target.checked; store.set('hitSounds', settings.hitSounds); };
+$('lsStart').onclick = startListening;
+$('lsStop').onclick = () => stopListening(true);
+$('lsBack').onclick = () => { stopListening(false); $('lsPlay').classList.add('hidden'); quit(); };
+$('lsPlay').onclick = () => { $('lsPlay').classList.add('hidden'); play(listen.track, diff, 'full'); };
+$('relisten').onclick = async () => { if (lastPlayed) { await idb.del(lastPlayed.id); markListened(lastPlayed.id, false); openListen(lastPlayed); } };
 renderSegs();
 
 (async () => {

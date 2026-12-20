@@ -98,3 +98,9 @@ body{background:radial-gradient(120% 80% at 50% 0%,#24104d 0,#0b0820 60%) fixed}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.spinner{animation-duration:3s}}
 #modeNote{margin-top:10px}
+.lsart{width:180px;height:180px;border-radius:20px;object-fit:cover;box-shadow:0 14px 40px rgba(0,0,0,.5);margin:18px auto 14px;display:block;background:#222}
+.left{text-align:left}
+select{width:100%;font:16px Inter,sans-serif;min-height:46px;padding:8px 12px;border-radius:12px;border:1px solid rgba(255,255,255,.2);background:rgba(0,0,0,.35);color:var(--ink)}
+.lsprog{height:6px;border-radius:3px;background:rgba(255,255,255,.1);margin:16px 0 10px;overflow:hidden}.lsprog i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--pink),var(--cyan))}
+.lsrow{gap:10px;margin:0}.lsmeter{flex:1;height:8px;border-radius:4px;background:rgba(255,255,255,.1);overflow:hidden}.lsmeter i{display:block;height:100%;width:0;background:#7dffa8;transition:width .1s}
+#lsStatus{min-height:48px}

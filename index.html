@@ -15,7 +15,7 @@
 <link rel="icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 <div id="bg"></div>
@@ -119,6 +119,27 @@
   </div>
 </section>
 
+<!-- Listen mode -->
+<section id="listen" class="screen hidden">
+  <div class="wrap center">
+    <img id="lsArt" class="lsart" alt="">
+    <h2 id="lsTitle"></h2>
+    <p id="lsArtist" class="small"></p>
+    <div class="card left">
+      <label for="lsDevice">Play the song on</label>
+      <select id="lsDevice"></select>
+      <p class="small">Best results: play it on your computer or a speaker and hold your phone near it. Your phone's own speaker may get paused when the mic turns on.</p>
+      <div class="lsprog"><i id="lsBar"></i></div>
+      <div class="row lsrow"><span class="small">Mic level</span><div class="lsmeter"><i id="lsMeter"></i></div><span id="lsTime" class="small"></span></div>
+      <p id="lsStatus"></p>
+      <button id="lsStart" class="primary">Start listening</button>
+      <button id="lsStop" class="ghost wide hidden">Stop and build from what it heard</button>
+      <button id="lsPlay" class="primary hidden">Play the full level</button>
+    </div>
+    <button id="lsBack" class="ghost wide">Back to likes</button>
+  </div>
+</section>
+
 <!-- Results -->
 <section id="results" class="screen hidden">
   <div class="wrap center">
@@ -129,6 +150,7 @@
     <p id="resBest" class="small"></p>
     <button id="againBtn" class="primary">Play again</button>
     <button id="backBtn" class="ghost">Back to likes</button>
+    <button id="relisten" class="ghost wide full-only">Re-listen to rebuild this full level</button>
   </div>
 </section>
 
@@ -142,7 +164,7 @@
   </div>
 </div>
 
-<script src="analysis.js"></script>
-<script src="app.js"></script>
+<script src="analysis.js?v=4"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>

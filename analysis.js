@@ -44,8 +44,9 @@ function mono(buf) {
   return o;
 }
 
-function analyze(audioBuffer) {
-  const x = mono(audioBuffer);
+function analyze(audioBuffer) { return analyzeSamples(mono(audioBuffer)); }
+// x: mono samples at 22.05 kHz
+function analyzeSamples(x) {
   const frames = Math.max(0, Math.floor((x.length - N) / HOP));
   const nb = N / 2;
   const lowHi = hzBin(180), midHi = hzBin(3500), pLo = hzBin(90), pHi = hzBin(1100);
@@ -204,5 +205,5 @@ function chart(an, diff, startMs) {
   return notes.filter(n => { if (n.time <= busy[n.lane]) return false; if (n.len) busy[n.lane] = n.time + n.len + 60; return true; });
 }
 
-window.LLAnalysis = { decode, analyze, chart, LEVELS };
+window.LLAnalysis = { decode, analyze, analyzeSamples, chart, LEVELS, SR };
 })();
