@@ -1,0 +1,15 @@
+{
+  "name": "Liked Lanes",
+  "short_name": "Liked Lanes",
+  "description": "A rhythm tapping game built from your liked Spotify songs.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b0820",
+  "theme_color": "#0b0820",
+  "icons": [
+    {"src": "icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "icon-512.png", "sizes": "512x512", "type": "image/png"}
+  ]
+}

@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Liked Lanes</title>
+<meta name="description" content="A four-lane rhythm tapping game whose levels are built from your recently liked Spotify songs.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Liked Lanes">
+<meta name="theme-color" content="#0b0820">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="bg"></div>
+
+<!-- Setup: connect Spotify -->
+<section id="setup" class="screen">
+  <div class="wrap">
+    <h1 class="logo">Liked<br>Lanes</h1>
+    <p class="lead">A rhythm game built from the songs you've liked on Spotify. Your song plays in the Spotify app while you tap the lanes here.</p>
+
+    <div class="card">
+      <label for="clientId">Spotify Client ID</label>
+      <input id="clientId" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="32 characters from developer.spotify.com">
+      <p class="small">In your Spotify developer app, add this exact Redirect URI:</p>
+      <div class="row">
+        <code id="redirectUri"></code>
+        <button id="copyRedirect" class="ghost">Copy</button>
+      </div>
+      <button id="connectBtn" class="primary">Connect Spotify</button>
+    </div>
+
+    <button id="demoBtn" class="ghost wide">Try the built-in demo song</button>
+    <p class="small">Needs Spotify Premium and the Spotify app on this phone.</p>
+  </div>
+</section>
+
+<!-- Library: liked songs -->
+<section id="library" class="screen hidden">
+  <header class="libhead">
+    <h1 class="logo small-logo">Liked Lanes</h1>
+    <div class="seg" id="diffSeg" role="radiogroup" aria-label="Difficulty">
+      <button data-d="easy">Easy</button>
+      <button data-d="normal">Normal</button>
+      <button data-d="hard">Hard</button>
+    </div>
+  </header>
+  <p class="small pad" id="libStatus">Loading your likes…</p>
+  <ul id="tracks"></ul>
+  <div class="pad">
+    <button id="moreBtn" class="ghost wide hidden">Load more likes</button>
+    <button id="demoBtn2" class="ghost wide">Play the demo song</button>
+    <details class="settings">
+      <summary>Settings</summary>
+      <label for="offset">Timing offset: <b id="offsetVal">0 ms</b></label>
+      <input id="offset" type="range" min="-250" max="250" step="5" value="0">
+      <p class="small">Raise it if notes feel early, lower it if they feel late. With Bluetooth headphones try +150.</p>
+      <label class="check"><input id="hitSounds" type="checkbox"> Tap sounds during Spotify songs</label>
+      <button id="logoutBtn" class="ghost">Disconnect Spotify</button>
+    </details>
+  </div>
+</section>
+
+<!-- Game -->
+<section id="game" class="screen hidden">
+  <canvas id="cv"></canvas>
+  <div class="hud">
+    <div><div id="score">0</div><div id="songTitle" class="small"></div></div>
+    <button id="pauseBtn" class="icon" aria-label="Pause">II</button>
+  </div>
+  <div id="progress"><i></i></div>
+  <div id="countin" class="overlay hidden">
+    <div class="ring" id="ring"></div>
+    <h2 id="countTitle">Tap anywhere on the beat</h2>
+    <p id="countHint">Tap along 6 times once the beat kicks in. The notes lock to your rhythm.</p>
+  </div>
+  <div id="pauseMenu" class="overlay dim hidden">
+    <h2>Paused</h2>
+    <button id="resumeBtn" class="primary">Resume</button>
+    <button id="restartBtn" class="ghost">Restart</button>
+    <button id="quitBtn" class="ghost">Quit to likes</button>
+  </div>
+</section>
+
+<!-- Results -->
+<section id="results" class="screen hidden">
+  <div class="wrap center">
+    <div id="grade" class="grade">A</div>
+    <h2 id="resTitle"></h2>
+    <p id="resArtist" class="small"></p>
+    <div class="stats" id="resStats"></div>
+    <p id="resBest" class="small"></p>
+    <button id="againBtn" class="primary">Play again</button>
+    <button id="backBtn" class="ghost">Back to likes</button>
+  </div>
+</section>
+
+<!-- Message dialog -->
+<div id="dialog" class="overlay dim hidden">
+  <div class="card">
+    <h2 id="dlgTitle"></h2>
+    <p id="dlgText"></p>
+    <a id="dlgLink" class="btn primary hidden" href="spotify:">Open Spotify</a>
+    <button id="dlgOk" class="primary">OK</button>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
