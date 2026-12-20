@@ -149,3 +149,12 @@ body.skin-lcd{font-size:21px;background:#141414}
 .bdlisten{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
 .tag{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:2px 7px;border-radius:99px;vertical-align:middle;color:#06050d;background:var(--cyan)}
 .skin-lcd .tag{border-radius:2px;background:var(--ink-lcd)}
+.thumb{position:relative;flex:none;padding:0;margin:0;border:0;background:none;width:auto;min-height:0;border-radius:14px;cursor:pointer}
+.thumb .pp{position:absolute;inset:0;display:grid;place-items:center;border-radius:inherit;background:rgba(0,0,0,.28)}
+.thumb .pp::before{content:'';width:0;height:0;border-left:16px solid #fff;border-top:10px solid transparent;border-bottom:10px solid transparent;margin-left:4px;filter:drop-shadow(0 2px 4px rgba(0,0,0,.6))}
+.thumb.on .pp::before{width:16px;height:18px;border:0;margin:0;background:linear-gradient(90deg,#fff 0 35%,transparent 35% 65%,#fff 65%)}
+.thumb.wait .pp::before{width:18px;height:18px;border:3px solid rgba(255,255,255,.3);border-top-color:#fff;border-radius:50%;background:none;animation:spin .8s linear infinite}
+.thumb.none .pp::before{content:'No preview';width:auto;height:auto;border:0;margin:0;background:none;font-size:11px;font-weight:700;color:#fff}
+.thumb.on{box-shadow:0 0 0 3px var(--cyan)}
+.tracklist li.locked .thumb .pp{opacity:.8}
+#moreBtn{margin-top:6px;font-weight:700;border-color:color-mix(in srgb,var(--cyan) 60%,transparent);color:#fff}

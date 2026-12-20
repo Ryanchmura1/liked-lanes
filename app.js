@@ -783,11 +783,30 @@ function renderSegs() {
   $('modeNote').textContent = playMode === 'clip' ? 'Notes are built from the real audio of a 30-second clip, played right here.' : 'Whole songs through Spotify (Premium). Levels are read silently from each song\'s preview and stretched over the full song; tap the beat 4 times to sync. Songs marked Exact were built from the whole song.';
 }
 
+// Tap a cover to hear the song's 30s preview; tap again to pause.
+const preview = { audio: null, id: null };
+function stopPreview() { if (preview.audio) preview.audio.pause(); preview.id = null; document.querySelectorAll('.thumb.on').forEach(b => { b.classList.remove('on'); b.setAttribute('aria-label', b.dataset.label); }); }
+async function togglePreview(tr, btn) {
+  if (preview.id === tr.id) { stopPreview(); return; }
+  stopPreview();
+  preview.id = tr.id; btn.classList.add('on', 'wait'); btn.setAttribute('aria-label', 'Pause preview of ' + tr.name);
+  const url = await findClip(tr).catch(() => null);
+  btn.classList.remove('wait');
+  if (preview.id !== tr.id) return;
+  if (!url) { stopPreview(); btn.classList.add('none'); setTimeout(() => btn.classList.remove('none'), 1500); return; }
+  if (!preview.audio) { preview.audio = new Audio(); preview.audio.addEventListener('ended', stopPreview); }
+  preview.audio.src = url;
+  preview.audio.play().catch(stopPreview);
+}
 function trackRow(tr, best) {
   const li = document.createElement('li');
   const img = document.createElement('img');
   const im = tr.album.images; img.alt = ''; img.loading = 'lazy';
   if (im.length) img.src = (im[im.length - 2] || im[0]).url;
+  const thumb = document.createElement('button'); thumb.className = 'thumb' + (preview.id === tr.id ? ' on' : '');
+  thumb.dataset.label = 'Play preview of ' + tr.name; thumb.setAttribute('aria-label', preview.id === tr.id ? 'Pause preview of ' + tr.name : thumb.dataset.label);
+  const pp = document.createElement('span'); pp.className = 'pp'; thumb.append(img, pp);
+  thumb.addEventListener('click', e => { e.stopPropagation(); togglePreview(tr, thumb); });
   const t = document.createElement('div'); t.className = 't';
   const n = document.createElement('div'); n.className = 'n'; n.textContent = tr.name;
   const a = document.createElement('div'); a.className = 'a';
@@ -802,7 +821,7 @@ function trackRow(tr, best) {
     const badge = document.createElement('span'); badge.className = 'badge' + (now ? ' live' : '');
     badge.textContent = now ? 'Preparing…' : noClip ? 'No preview to read: add your file' : 'Waiting…';
     pills.append(badge);
-    t.append(n, a, pills); li.append(img, t);
+    t.append(n, a, pills); li.append(thumb, t);
     return li;
   }
   if (playMode === 'full' && exact) { const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = 'Exact'; n.append(' ', tag); }
@@ -815,7 +834,7 @@ function trackRow(tr, best) {
     pills.appendChild(b);
   }
   t.append(n, a, pills);
-  li.append(img, t);
+  li.append(thumb, t);
   return li;
 }
 function renderList(ul, list, groupFn) {
@@ -898,12 +917,13 @@ async function loadLikes(more) {
     while (tracks.length < goal && likesOffset < likesTotal && likesOffset < 1000) {
       $('libStatus').textContent = `Finding songs with playable audio… ${tracks.length}/${goal}`;
       const j = await apiJson(`/me/tracks?limit=50&offset=${likesOffset}`);
-      likesTotal = j.total; likesOffset += j.items.length;
+      likesTotal = j.total;
       if (!j.items.length) break;
       for (const it of j.items) {
-        const tr = it.track;
-        if (!tr || !tr.id || tr.is_local) continue;
         if (tracks.length >= goal) break;
+        likesOffset++;            // count only what was looked at, so "Load more" carries on from here
+        const tr = it.track;
+        if (!tr || !tr.id || tr.is_local || tracks.some(t => t.id === tr.id)) continue;
         if (playMode === 'full' || await findClip(tr)) {
           tracks.push(tr); renderTracks();
           $('libStatus').textContent = `Finding songs with playable audio… ${tracks.length}/${goal}`;
@@ -958,6 +978,7 @@ async function runSearch(q) {
 }
 
 async function play(track, d, mode) {
+  stopPreview();
   if (d) { diff = d; store.set('diff', d); }
   if (builder.running) { stopBuilder(); builder.msg = 'Paused while you play. Tap Start under Exact levels to carry on.'; }
   audioCtx();                       // unlock audio inside the tap
@@ -1075,7 +1096,7 @@ renderSegs();
 
 // Pick up new versions by itself: Safari and home-screen apps can hold on to
 // an old page, so compare with version.json and reload onto a fresh URL.
-const VERSION = 7;
+const VERSION = 8;
 async function checkVersion() {
   if (EMBED || (game && game.state !== 'done')) return;
   try {
