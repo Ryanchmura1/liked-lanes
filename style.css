@@ -65,3 +65,5 @@ button:focus-visible,.btn:focus-visible{outline:3px solid var(--cyan);outline-of
 .stats b{display:block;font:700 22px "Chakra Petch",sans-serif}
 .stats span{color:var(--dim);font-size:13px}
 @media (prefers-reduced-motion:reduce){.ring.pulse{animation:none}}
+.embed .spotify-only{display:none}body:not(.embed) .embed-only{display:none}
+.settings input[type=text]{margin:10px 0 0}

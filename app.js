@@ -13,6 +13,8 @@ const store = {
   set(k, v) { try { localStorage.setItem('ll_' + k, JSON.stringify(v)); } catch {} },
   del(k) { try { localStorage.removeItem('ll_' + k); } catch {} },
 };
+// EMBED: running inside Claude, where the page can't reach Spotify's API.
+const EMBED = !!window.LL_EMBED;
 const REDIRECT = location.origin + location.pathname.replace(/index\.html$/, '');
 const SCOPES = 'user-library-read user-read-playback-state user-modify-playback-state user-read-currently-playing';
 const LANES = 4;
@@ -261,6 +263,22 @@ async function findDevice() {
   return dev;
 }
 
+// Tap-along mode: no Spotify API at all. You start the song in Spotify yourself;
+// the beat grid comes purely from your taps, timed on this device's clock.
+class ManualClock {
+  constructor() { this.locked = false; this.ended = false; this.paused = false; this.pausedAt = 0; }
+  now() { return this.paused ? this.pausedAt : performance.now() - this.anchor; }
+  async start() { this.anchor = performance.now(); return true; }
+  pause() { this.pausedAt = this.now(); this.paused = true; }
+  resume() { this.anchor = performance.now() - this.pausedAt; this.paused = false; }
+  stop() {}
+  lock() { this.locked = true; }
+}
+function manualTrack(name) {
+  const n = (name || '').trim();
+  return { id: 'manual:' + (n.toLowerCase() || Date.now()), manual: true, name: n || 'Your Spotify song', artists: [{ name: 'Tap-along mode' }], duration_ms: 6 * 60000, album: { images: [] } };
+}
+
 // Demo: a synthesized track with a known beat, so the game is playable
 // without Spotify and timing can be checked exactly.
 let actx;
@@ -338,7 +356,7 @@ class Game {
   constructor(track, diff) {
     this.track = track; this.diff = diff; this.cfg = DIFF[diff];
     this.isDemo = track.id === 'demo';
-    this.clock = this.isDemo ? new DemoClock() : new SpotifyClock(track);
+    this.clock = this.isDemo ? new DemoClock() : track.manual ? new ManualClock() : new SpotifyClock(track);
     this.notes = []; this.taps = []; this.state = 'loading';
     this.score = 0; this.combo = 0; this.maxCombo = 0; this.mult = 1;
     this.counts = { perfect: 0, great: 0, good: 0, miss: 0 };
@@ -357,8 +375,9 @@ class Game {
       if (this.sounds) { setAudioSession('ambient'); audioCtx(); }
       $('countTitle').textContent = 'Starting your song…'; $('countHint').textContent = 'Finding the tempo.';
       $('countin').classList.remove('hidden');
-      this.bpm = await lookupBpm(this.track);
+      this.bpm = this.track.manual ? 0 : await lookupBpm(this.track);
       const ok = await this.clock.start(); if (!ok) return quit();
+      if (this.track.manual) $('countTitle').textContent = 'Start your song in Spotify, then tap on the beat'; else
       $('countTitle').textContent = 'Tap anywhere on the beat';
       $('countHint').textContent = 'Once the beat kicks in, tap along 6 times. The notes lock to your rhythm.';
       this.state = 'countin';
@@ -655,18 +674,17 @@ async function play(track) {
   touchLane.clear();
   await game.start();
 }
-function quit() { if (game) game.destroy(); game = null; $('pauseMenu').classList.add('hidden'); $('countin').classList.add('hidden'); setBg(''); showScreen(store.get('tok') ? 'library' : 'setup'); if (store.get('tok')) renderTracks(); }
+function quit() { if (game) game.destroy(); game = null; $('pauseMenu').classList.add('hidden'); $('countin').classList.add('hidden'); setBg(''); const lib = store.get('tok') && !EMBED; showScreen(lib ? 'library' : 'setup'); if (lib) renderTracks(); }
 
 function showResults(gm) {
   const c = gm.counts;
-  c.miss += gm.notes.filter(n => n.state === 0).length;   // notes never reached count as misses
   const total = c.perfect + c.great + c.good + c.miss || 1;
   const acc = (c.perfect + c.great * 0.7 + c.good * 0.4) / total;
   const grade = c.miss === 0 && c.great + c.good === 0 && total > 1 ? 'S+' : acc >= 0.95 ? 'S' : acc >= 0.88 ? 'A' : acc >= 0.78 ? 'B' : acc >= 0.65 ? 'C' : 'D';
   $('grade').textContent = grade;
   $('resTitle').textContent = gm.track.name;
   $('resArtist').textContent = gm.track.artists.map(a => a.name).join(', ') + ' · ' + DIFF[gm.diff].label;
-  const st = [['Score', gm.score.toLocaleString()], ['Accuracy', (acc * 100).toFixed(1) + '%'], ['Max combo', gm.maxCombo], ['Perfect', c.perfect], ['Great', c.great], ['Good', c.good], ['Miss', c.miss], ['Notes', gm.total || 0]];
+  const st = [['Score', gm.score.toLocaleString()], ['Accuracy', (acc * 100).toFixed(1) + '%'], ['Max combo', gm.maxCombo], ['Perfect', c.perfect], ['Great', c.great], ['Good', c.good], ['Miss', c.miss], ['Notes', c.perfect + c.great + c.good + c.miss]];
   const box = $('resStats'); box.textContent = '';
   for (const [k, v] of st) { const d = document.createElement('div'); const b = document.createElement('b'); b.textContent = v; const s = document.createElement('span'); s.textContent = k; d.append(b, s); box.appendChild(d); }
   const best = store.get('best', {}), key = gm.track.id + '|' + gm.diff, prev = best[key];
@@ -688,6 +706,8 @@ $('pauseBtn').onclick = () => game && game.pause();
 $('resumeBtn').onclick = () => game && game.resume();
 $('restartBtn').onclick = () => { $('pauseMenu').classList.add('hidden'); if (lastPlayed) play(lastPlayed); };
 $('quitBtn').onclick = quit;
+$('finishBtn').onclick = () => { $('pauseMenu').classList.add('hidden'); game && game.finish(); };
+$('manualBtn').onclick = $('manualBtn2').onclick = e => play(manualTrack($(e.currentTarget.id === 'manualBtn' ? 'manualName' : 'manualName2').value));
 $('againBtn').onclick = () => lastPlayed && play(lastPlayed);
 $('backBtn').onclick = quit;
 $('logoutBtn').onclick = () => { store.del('tok'); tracks = []; showScreen('setup'); };
@@ -698,6 +718,7 @@ $('hitSounds').onchange = e => { settings.hitSounds = e.target.checked; store.se
 renderDiff();
 
 (async () => {
+  if (EMBED) { document.body.classList.add('embed'); showScreen('setup'); return; }
   await handleRedirect();
   if (store.get('tok')) { showScreen('library'); loadLikes(false); }
   else showScreen('setup');

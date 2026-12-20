@@ -26,7 +26,7 @@
     <h1 class="logo">Liked<br>Lanes</h1>
     <p class="lead">A rhythm game built from the songs you've liked on Spotify. Your song plays in the Spotify app while you tap the lanes here.</p>
 
-    <div class="card">
+    <div class="card spotify-only">
       <label for="clientId">Spotify Client ID</label>
       <input id="clientId" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="32 characters from developer.spotify.com">
       <p class="small">In your Spotify developer app, add this exact Redirect URI:</p>
@@ -37,8 +37,15 @@
       <button id="connectBtn" class="primary">Connect Spotify</button>
     </div>
 
+    <div class="card">
+      <label for="manualName">Tap-along mode (no sign-in)</label>
+      <p class="small">Play any song in Spotify, come back, and tap along to build a level on the spot. Type the song name to get the same level every time.</p>
+      <input id="manualName" type="text" autocomplete="off" placeholder="Song name (optional)">
+      <button id="manualBtn" class="primary">Play along with my song</button>
+    </div>
     <button id="demoBtn" class="ghost wide">Try the built-in demo song</button>
-    <p class="small">Needs Spotify Premium and the Spotify app on this phone.</p>
+    <p class="small spotify-only">Spotify sign-in needs Premium and the Spotify app on this phone.</p>
+    <p class="small embed-only">Your liked-songs list and automatic playback live in the full version at <a href="https://ryanchmura1.github.io/liked-lanes/" style="color:var(--cyan)">ryanchmura1.github.io/liked-lanes</a>.</p>
   </div>
 </section>
 
@@ -57,6 +64,11 @@
   <div class="pad">
     <button id="moreBtn" class="ghost wide hidden">Load more likes</button>
     <button id="demoBtn2" class="ghost wide">Play the demo song</button>
+    <details class="settings">
+      <summary>Tap-along mode (any song, no Spotify control)</summary>
+      <input id="manualName2" type="text" autocomplete="off" placeholder="Song name (optional)">
+      <button id="manualBtn2" class="primary">Play along with my song</button>
+    </details>
     <details class="settings">
       <summary>Settings</summary>
       <label for="offset">Timing offset: <b id="offsetVal">0 ms</b></label>
@@ -85,6 +97,7 @@
     <h2>Paused</h2>
     <button id="resumeBtn" class="primary">Resume</button>
     <button id="restartBtn" class="ghost">Restart</button>
+    <button id="finishBtn" class="ghost">End song and see score</button>
     <button id="quitBtn" class="ghost">Quit to likes</button>
   </div>
 </section>
