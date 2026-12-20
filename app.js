@@ -203,6 +203,7 @@ const idb = (() => {
   return { get: k => run('readonly', st => st.get(k)).catch(() => null), set: (k, v) => run('readwrite', st => st.put(v, k)), del: k => run('readwrite', st => st.delete(k)) };
 })();
 let listened = new Set(store.get('listened', []));
+const fileIds = new Set(store.get('files', []));
 const markListened = (id, on) => { if (on) listened.add(id); else listened.delete(id); store.set('listened', [...listened]); };
 
 /* ---------- 4. beat-only charts (full-song and tap-along modes) ---------- */
@@ -316,7 +317,8 @@ class SpotifyClock {
 async function findDevice() {
   let j; try { j = await apiJson('/me/player/devices'); } catch { j = null; }
   const ds = (j && j.devices) || [];
-  const dev = ds.find(d => d.is_active) || ds.find(d => d.type === 'Smartphone') || ds[0];
+  // sound should come from the phone in your hand, not a laptop that happens to be active
+  const dev = ds.find(d => d.type === 'Smartphone' && d.is_active) || ds.find(d => d.type === 'Smartphone') || ds.find(d => d.is_active) || ds[0];
   if (!dev) await dialog('Open Spotify first', 'Spotify needs to be open on this phone so the game can play your song there. Open the Spotify app, play any song for a second, then come back and tap the song again.', true);
   return dev;
 }
@@ -397,13 +399,30 @@ class Game {
     this.counts = { perfect: 0, great: 0, good: 0, miss: 0 };
     this.held = new Map(); this.pressed = new Array(this.lanes).fill(0); this.pressAt = new Array(this.lanes).fill(-1e9);
     this.fx = []; this.rings = []; this.judge = null; this.correction = 0;
-    this.sounds = mode !== 'clip' && settings.hitSounds;
+    this.inApp = mode === 'clip' || mode === 'file';   // audio played by the game itself
+    this.sounds = !this.inApp && settings.hitSounds;
     this.period = 0; this.phase = 0; this.energy = null;
   }
   async start() {
     $('songTitle').textContent = this.track.name + ' · ' + artistsOf(this.track);
     showScreen('game'); resize();
     this.raf = requestAnimationFrame(this.frame);
+    if (this.mode === 'file') {
+      $('loading').classList.remove('hidden'); $('loadText').textContent = 'Loading your song…';
+      try {
+        const bytes = await this.level.blob.arrayBuffer(), c = audioCtx();
+        const buffer = await new Promise((ok, no) => { const p = c.decodeAudioData(bytes, ok, no); if (p && p.then) p.then(ok, no); });
+        if (this.state === 'done') return;
+        const an = this.level;
+        this.period = an.period; this.phase = an.phase; this.bpm = an.bpm; this.energy = null;
+        this.notes = LLAnalysis.chart(an, this.diff, 1800).map(n => ({ ...n, state: 0 }));
+        this.total = this.notes.length; this.duration = buffer.duration * 1000;
+        this.clock = new ClipClock(buffer);
+      } catch (e) { $('loading').classList.add('hidden'); await dialog('Couldn\'t load your file', 'Add it again under Exact levels.'); return quit(); }
+      $('loading').classList.add('hidden');
+      await this.clock.start(); this.state = 'play';
+      return;
+    }
     if (this.mode === 'clip') {
       $('loading').classList.remove('hidden');
       $('loadText').textContent = 'Listening to the song…';
@@ -523,7 +542,7 @@ class Game {
     this.award(j, lane, j === 'perfect' ? '' : err < 0 ? 'early' : 'late');
     best.state = best.len ? 1 : 2;
     if (best.len) this.held.set(id, best);
-    if (this.mode !== 'clip') { const k = this.counts.perfect + this.counts.great + this.counts.good < 24 ? 15 : 8; this.correction += Math.max(-k, Math.min(k, err * 0.15)); }
+    if (!this.inApp) { const k = this.counts.perfect + this.counts.great + this.counts.good < 24 ? 15 : 8; this.correction += Math.max(-k, Math.min(k, err * 0.15)); }
     if (this.sounds) tick(j === 'perfect' ? 880 : 660);
   }
   release(id, lane) {
@@ -598,7 +617,7 @@ cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
 const KEYS = { 3: { f: 0, j: 1, k: 2 }, 4: { d: 0, f: 1, j: 2, k: 3 } };   // desktop testing
 addEventListener('keydown', e => { if (!game || e.repeat) return; const l = KEYS[game.lanes][e.key]; if (l != null) game.press(l, 'k' + e.key); });
 addEventListener('keyup', e => { if (!game) return; const l = KEYS[game.lanes][e.key]; if (l != null) game.release('k' + e.key, l); });
-document.addEventListener('visibilitychange', () => { if (document.hidden && game && game.mode === 'clip' && game.state === 'play') game.pause(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && game && game.inApp && game.state === 'play') game.pause(); });
 
 /* ---------- 7b. Level builder (Listen mode) ----------
    Spotify's audio can't be read by apps, so the builder plays each liked song
@@ -730,8 +749,9 @@ async function importFiles(files) {
     await sleep(30);
     try {
       const an = LLAnalysis.analyze(buf);
+      await idb.set(fileKey(best.id), f);
       await idb.set(best.id, { v: 1, src: 'file', bpm: an.bpm, period: an.period, phase: an.phase, duration: an.duration, onsets: an.onsets, at: Date.now() });
-      markListened(best.id, true);
+      markListened(best.id, true); fileIds.add(best.id); store.set('files', [...fileIds]);
       const bpm = store.get('bpm', {}); bpm[best.id] = Math.round(an.bpm); store.set('bpm', bpm);
       ok.push(best.name); renderTracks(); renderBuilder();
     } catch { miss.push(f.name + ' (couldn\'t analyze)'); }
@@ -780,7 +800,7 @@ function renderSegs() {
   if ($('builder')) $('builder').classList.toggle('hidden', playMode !== 'full');
   document.querySelectorAll('#groupSeg button').forEach(b => { b.classList.toggle('on', b.dataset.g === groupBy); b.setAttribute('aria-checked', b.dataset.g === groupBy); });
   document.querySelectorAll('#modeSeg button').forEach(b => { b.classList.toggle('on', b.dataset.m === playMode); b.setAttribute('aria-checked', b.dataset.m === playMode); });
-  $('modeNote').textContent = playMode === 'clip' ? 'Notes are built from the real audio of a 30-second clip, played right here.' : 'Whole songs through Spotify (Premium). Levels are read silently from each song\'s preview and stretched over the full song; tap the beat 4 times to sync. Songs marked Exact were built from the whole song.';
+  $('modeNote').textContent = playMode === 'clip' ? '30-second clips, played right here, notes built from the real audio.' : 'Plays on Spotify on your phone. Tap the beat 4 times to sync. Songs added from your files play right here.';
 }
 
 function saveBtn(tr) {
@@ -838,7 +858,7 @@ function trackRow(tr, best, search) {
     t.append(n, a, pills); li.append(thumb, t);
     return li;
   }
-  if (playMode === 'full' && exact) { const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = 'Exact'; n.append(' ', tag); }
+  if (playMode === 'full' && exact) { const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = fileIds.has(tr.id) ? 'Plays in app' : 'Exact'; n.append(' ', tag); }
   for (const d of ['easy', 'normal', 'hard']) {
     const b = document.createElement('button'); b.className = 'pill ' + d;
     const g = (best[tr.id + '|' + d + '|' + playMode] || {}).grade;
@@ -890,7 +910,7 @@ async function fillGenres() {
 // is kept in IndexedDB so the song is ready on every later visit too.
 let quick = new Set(store.get('quick', []));
 const prep = { queue: [], busy: false, cur: null };
-const quickKey = id => 'q:' + id;
+const quickKey = id => 'q:' + id, fileKey = id => 'f:' + id;
 async function saveQuick(id, an) {
   await idb.set(quickKey(id), { bpm: an.bpm, period: an.period, phase: an.phase, duration: an.duration, onsets: an.onsets });
   quick.add(id); store.set('quick', [...quick]);
@@ -935,6 +955,8 @@ function renderPrep() {
   if (playMode !== 'full' || !tracks.length) return;
   const ready = tracks.filter(t => quick.has(t.id) || listened.has(t.id)).length;
   const none = tracks.filter(t => !quick.has(t.id) && !listened.has(t.id) && clipCache[t.id] && clipCache[t.id].none).length;
+  $('prepBar').classList.toggle('hidden', !prep.busy);
+  $('prepBar').firstChild.style.width = (tracks.length ? ready / tracks.length * 100 : 0) + '%';
   $('libStatus').textContent = prep.busy ? `Preparing levels silently… ${ready} of ${tracks.length} ready` : `${ready} of ${tracks.length} songs ready` + (none ? ` (${none} had no preview to read)` : '') + '.';
 }
 let loadingLikes = false;
@@ -1017,8 +1039,11 @@ async function play(track, d, mode) {
   lastMode = mode || (track.manual ? 'tap' : track.id === 'demo' ? 'clip' : playMode);
   const im = track.album.images; setBg(im.length ? im[0].url : '');
   let level = null;
+  if (lastMode === 'file') lastMode = 'full';
   if (lastMode === 'full') {
     level = listened.has(track.id) ? await idb.get(track.id) : null;
+    // a song added from your files plays right here, so the notes are locked to the audio
+    if (level && level.src === 'file' && mode !== 'full') { const blob = await idb.get(fileKey(track.id)); if (blob) { lastMode = 'file'; level.blob = blob; } }
   }
   game = new Game(track, diff, lastMode);
   game.level = level;
@@ -1039,12 +1064,13 @@ function showResults(gm) {
   const acc = (c.perfect + c.great * 0.7 + c.good * 0.4) / judged;
   const grade = c.miss === 0 && c.great + c.good === 0 && judged > 1 ? 'S+' : acc >= 0.95 ? 'S' : acc >= 0.88 ? 'A' : acc >= 0.78 ? 'B' : acc >= 0.65 ? 'C' : 'D';
   $('grade').textContent = grade;
-  $('relisten').classList.toggle('hidden', gm.mode !== 'full' || !gm.level);
+  $('relisten').classList.toggle('hidden', !['full', 'file'].includes(gm.mode) || !gm.level);
   $('resTitle').textContent = gm.track.name;
-  $('resArtist').textContent = artistsOf(gm.track) + ' · ' + DIFF[gm.diff].label + ' · ' + (gm.mode === 'clip' ? 'clip' : gm.mode === 'full' ? 'full song' : 'tap-along');
-  const st = [['Score', gm.score.toLocaleString()], ['Accuracy', (acc * 100).toFixed(1) + '%'], ['Max combo', gm.maxCombo], ['Perfect', c.perfect], ['Great', c.great], ['Good', c.good], ['Miss', c.miss], ['Notes', c.perfect + c.great + c.good + c.miss]];
+  $('resArtist').textContent = artistsOf(gm.track) + ' · ' + DIFF[gm.diff].label + ' · ' + (gm.mode === 'clip' ? 'clip' : gm.mode === 'file' ? 'full song, your file' : gm.mode === 'full' ? 'full song' : 'tap-along');
+  const st = [['Score', gm.score.toLocaleString()], ['Accuracy', (acc * 100).toFixed(1) + '%'], ['Max combo', gm.maxCombo], ['Perfect', c.perfect], ['Great', c.great], ['Good', c.good], ['Miss', c.miss]];
+  st.splice(3, 0, st.splice(6, 1)[0]);   // score on its own row, then accuracy · combo · miss, then the judgements
   const box = $('resStats'); box.textContent = '';
-  for (const [k, v] of st) { const d = document.createElement('div'); const b = document.createElement('b'); b.textContent = v; const s = document.createElement('span'); s.textContent = k; d.append(b, s); box.appendChild(d); }
+  for (const [k, v] of st) { const d = document.createElement('div'); const b = document.createElement('b'); b.textContent = v; const s = document.createElement('span'); s.textContent = k; d.append(b, s); if (k === 'Score') d.className = 'big'; box.appendChild(d); }
   const best = store.get('best', {}), key = gm.track.id + '|' + gm.diff + '|' + gm.mode, prev = best[key];
   if (!prev || gm.score > prev.score) { best[key] = { score: gm.score, grade }; store.set('best', best); $('resBest').textContent = prev ? 'New best! Previous: ' + prev.score.toLocaleString() : 'First clear!'; }
   else $('resBest').textContent = 'Best: ' + prev.score.toLocaleString() + ' (' + prev.grade + ')';
@@ -1081,7 +1107,7 @@ $('bdToggle').onclick = () => builder.running ? stopBuilder() : startBuilder();
 $('bdDevice').onchange = e => { builder.deviceId = e.target.value; store.set('buildDevice', builder.deviceId); };
 $('bdRefresh').onclick = refreshDevices;
 $('fileIn').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) importFiles(fs); };
-$('relisten').onclick = async () => { if (!lastPlayed) return; await idb.del(lastPlayed.id); markListened(lastPlayed.id, false); delete builder.status[lastPlayed.id]; quit(); builder.msg = 'Removed the exact level. Add the file again or tap Start to rebuild.'; renderBuilder(); };
+$('relisten').onclick = async () => { if (!lastPlayed) return; await idb.del(lastPlayed.id); await idb.del(fileKey(lastPlayed.id)); markListened(lastPlayed.id, false); delete builder.status[lastPlayed.id]; quit(); builder.msg = 'Removed the exact level. Add the file again or tap Start to rebuild.'; renderBuilder(); };
 
 // ---- settings: look, colours, mode, sign-in sharing ----
 function applyLook() {
@@ -1126,7 +1152,7 @@ renderSegs();
 
 // Pick up new versions by itself: Safari and home-screen apps can hold on to
 // an old page, so compare with version.json and reload onto a fresh URL.
-const VERSION = 9;
+const VERSION = 10;
 async function checkVersion() {
   if (EMBED || (game && game.state !== 'done')) return;
   try {

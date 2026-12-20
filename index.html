@@ -15,7 +15,7 @@
 <link rel="icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Inter:wght@400;600&family=VT323&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
 <div id="bg"></div>
@@ -23,8 +23,8 @@
 <!-- Setup: connect Spotify -->
 <section id="setup" class="screen">
   <div class="wrap">
-    <div class="toprow"><span></span><button id="gearBtn2" class="icon" aria-label="Settings">⚙</button></div>
-    <h1 class="logo">Liked<br>Lanes</h1>
+    <div class="toprow"><span></span><button id="gearBtn2" class="icon" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></div>
+    <h1 class="logo">Liked Lanes</h1>
     <p class="lead">A thumb-tapping rhythm game built from the songs you've liked on Spotify. Every level is made by listening to the real song.</p>
 
     <div class="card spotify-only">
@@ -58,9 +58,10 @@
 <section id="library" class="screen hidden">
   <header class="libhead">
     <h1 class="logo small-logo">Liked Lanes</h1>
-    <button id="gearBtn" class="icon" aria-label="Settings">⚙</button>
+    <button id="gearBtn" class="icon" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
     <div class="searchrow">
-      <input id="search" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" placeholder="Search any song on Spotify" aria-label="Search Spotify">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="search" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" placeholder="Search Spotify" aria-label="Search Spotify">
     </div>
     <div class="seg" id="modeSeg" role="radiogroup" aria-label="Play mode">
       <button data-m="full">Full song</button>
@@ -94,8 +95,9 @@
     </div>
   </details>
   <p class="small pad" id="libStatus">Loading your likes…</p>
+  <div class="prepbar hidden" id="prepBar"><i></i></div>
   <ul id="tracks" class="tracklist"></ul>
-  <div class="pad">
+  <div class="libfoot">
     <button id="moreBtn" class="ghost wide hidden">Load 20 more songs</button>
     <button id="demoBtn2" class="ghost wide">Play the demo song</button>
     <details class="settings">
@@ -112,7 +114,7 @@
   <canvas id="cv"></canvas>
   <div class="hud">
     <div><div id="score">0</div><div id="songTitle" class="small"></div></div>
-    <button id="pauseBtn" class="icon" aria-label="Pause">II</button>
+    <button id="pauseBtn" class="icon" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12" stroke-width="2.6"/></svg></button>
   </div>
   <div id="progress"><i></i></div>
   <div id="loading" class="overlay hidden">
@@ -180,8 +182,8 @@
   </div>
 </div>
 
-<script src="analysis.js?v=9"></script>
-<script src="render.js?v=9"></script>
-<script src="app.js?v=9"></script>
+<script src="analysis.js?v=10"></script>
+<script src="render.js?v=10"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>
