@@ -678,7 +678,7 @@ function showResults(gm) {
 
 // wiring
 $('redirectUri').textContent = REDIRECT;
-$('clientId').value = store.get('clientId', '');
+$('clientId').value = store.get('clientId', '2db5627480fb44c2b27c189919b18070');
 $('copyRedirect').onclick = async () => { try { await navigator.clipboard.writeText(REDIRECT); $('copyRedirect').textContent = 'Copied'; } catch { $('copyRedirect').textContent = 'Select it'; } };
 $('connectBtn').onclick = login;
 $('demoBtn').onclick = $('demoBtn2').onclick = () => play(DEMO);
