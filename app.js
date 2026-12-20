@@ -18,12 +18,24 @@ const store = {
 const EMBED = !!window.LL_EMBED;
 const REDIRECT = location.origin + location.pathname.replace(/index\.html$/, '');
 const SCOPES = 'user-library-read user-read-playback-state user-modify-playback-state user-read-currently-playing';
+const settings = { offset: store.get('offset', 0), hitSounds: store.get('hitSounds', false), theme: store.get('theme', 'neon'), skin: store.get('skin', 'glow') };
 const DIFF = {
   easy:   { approach: 1500, label: 'Easy',   lanes: 3 },
   normal: { approach: 1250, label: 'Normal', lanes: 3 },
   hard:   { approach: 1050, label: 'Hard',   lanes: 4 },
 };
-const LANE_COLORS = { 3: ['#ff3d7f', '#ffc23d', '#2ee6ff'], 4: ['#ff3d7f', '#ffc23d', '#2ee6ff', '#a77bff'] };
+// colour themes; ink is the single colour used by the Pocket LCD style
+const THEMES = {
+  neon:   { name: 'Neon',       colors: ['#ff3d7f', '#ffc23d', '#2ee6ff', '#a77bff'], ink: '#ff6fa3' },
+  ocean:  { name: 'Ocean',      colors: ['#3df5ff', '#3d9bff', '#8a7bff', '#3dffc2'], ink: '#62d6ff' },
+  ember:  { name: 'Ember',      colors: ['#ff5a36', '#ffb02e', '#ff2e63', '#ffd96b'], ink: '#ff8a3d' },
+  mono:   { name: 'Mono white', colors: ['#f4f4f4', '#bdbdbd', '#8f8f8f', '#dedede'], ink: '#e8e8e8' },
+  ice:    { name: 'Mono blue',  colors: ['#c9e6ff', '#7cbcff', '#3f8cff', '#a6d2ff'], ink: '#8fc8ff' },
+  matrix: { name: 'Mono green', colors: ['#b6ffd0', '#5cf08f', '#22b35e', '#8dffb4'], ink: '#7dffa8' },
+  amber:  { name: 'Mono amber', colors: ['#ffe0a3', '#ffbe55', '#e08a1e', '#ffd27a'], ink: '#ffb347' },
+};
+const SKINS = { glow: 'Glow', depth: 'Depth 3D', lcd: 'Pocket LCD' };
+const theme = () => THEMES[settings.theme] || THEMES.neon;
 const WIN = { perfect: 45, great: 90, good: 140 };   // ms either side
 const PTS = { perfect: 300, great: 200, good: 100 };
 const LEAD_IN = 2600;                                  // ms of countdown before a clip starts
@@ -365,7 +377,7 @@ function resize() { DPR = Math.min(window.devicePixelRatio || 1, 3); W = cv.clie
 addEventListener('resize', resize);
 
 let game = null;
-const settings = { offset: store.get('offset', 0), hitSounds: store.get('hitSounds', false) };
+
 
 function tick(freq) {
   if (!actx) return;
@@ -378,7 +390,7 @@ class Game {
   // mode: 'clip' (analyzed audio, played here), 'full' (Spotify playback, beat-only), 'tap' (tap-along)
   constructor(track, diff, mode) {
     this.track = track; this.diff = diff; this.mode = mode; this.cfg = DIFF[diff];
-    this.lanes = this.cfg.lanes; this.colors = LANE_COLORS[this.lanes];
+    this.lanes = this.cfg.lanes;
     this.notes = []; this.taps = []; this.state = 'loading';
     this.score = 0; this.combo = 0; this.maxCombo = 0; this.mult = 1;
     this.counts = { perfect: 0, great: 0, good: 0, miss: 0 };
@@ -552,142 +564,12 @@ class Game {
    Straight lanes for thumbs: glowing orbs drop toward big tap pads at the
    bottom. The pads breathe with the beat and the whole field brightens with
    the music's loudness. */
-function geom(gm) {
-  const lanes = gm.lanes, laneW = Math.min(W / lanes, 150), left = (W - laneW * lanes) / 2;
-  const hitY = H - Math.max(110, Math.min(170, H * 0.17)), topY = H * 0.1;
-  return { lanes, laneW, left, hitY, topY, padR: Math.min(laneW * 0.36, 56) };
-}
-const laneCx = (g, l) => g.left + g.laneW * (l + 0.5);
-const yAt = (g, dt, A) => g.hitY - (dt / A) * (g.hitY - g.topY);   // dt = ms until the note is due
-
-function draw(gm, now) {
-  const g = geom(gm), A = gm.cfg.approach, C = gm.colors;
-  ctx.clearRect(0, 0, W, H);
-  // beat + loudness
-  let beatPulse = 0, energy = 0.5;
-  if (gm.period) { const ph = ((now - gm.phase) % gm.period + gm.period) % gm.period / gm.period; beatPulse = Math.pow(1 - ph, 3); }
-  if (gm.energy && now > 0) energy = gm.energy[Math.min(gm.energy.length - 1, Math.floor(now / 1000 * 30))] || 0;
-  // backdrop glow from the bottom, brighter when the song is loud
-  const glow = ctx.createRadialGradient(W / 2, g.hitY, 10, W / 2, g.hitY, H * 0.9);
-  glow.addColorStop(0, `rgba(255,61,127,${0.10 + 0.22 * energy + 0.08 * beatPulse})`);
-  glow.addColorStop(0.5, `rgba(80,40,200,${0.08 + 0.1 * energy})`);
-  glow.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H);
-  // lanes: soft glass columns
-  for (let l = 0; l < g.lanes; l++) {
-    const x = g.left + g.laneW * l;
-    const lg = ctx.createLinearGradient(0, g.topY, 0, H);
-    const held = gm.pressed[l];
-    lg.addColorStop(0, 'rgba(255,255,255,0)');
-    lg.addColorStop(0.75, held ? C[l] + '40' : 'rgba(255,255,255,0.045)');
-    lg.addColorStop(1, held ? C[l] + '22' : 'rgba(255,255,255,0.02)');
-    ctx.fillStyle = lg; ctx.fillRect(x + 3, g.topY - 40, g.laneW - 6, H);
-  }
-  // beat lines sweeping down
-  if (gm.period && gm.state !== 'countin') {
-    const b0 = Math.ceil((now - gm.phase) / gm.period), b1 = Math.floor((now + A - gm.phase) / gm.period);
-    for (let b = b0; b <= b1; b++) {
-      const y = yAt(g, gm.phase + b * gm.period - now, A);
-      ctx.fillStyle = `rgba(255,255,255,${b % 4 === 0 ? 0.12 : 0.04})`;
-      ctx.fillRect(g.left + 6, y, g.laneW * g.lanes - 12, b % 4 === 0 ? 2 : 1);
-    }
-  }
-  // hit line
-  ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.fillRect(g.left, g.hitY - 1, g.laneW * g.lanes, 2);
-  // tap pads
-  for (let l = 0; l < g.lanes; l++) {
-    const x = laneCx(g, l), held = gm.pressed[l], r = g.padR * (1 + 0.06 * beatPulse);
-    const since = performance.now() - gm.pressAt[l];
-    ctx.save();
-    ctx.shadowColor = C[l]; ctx.shadowBlur = held ? 34 : 14 + 10 * beatPulse;
-    ctx.lineWidth = held ? 6 : 4; ctx.strokeStyle = C[l];
-    ctx.beginPath(); ctx.arc(x, g.hitY, r, 0, Math.PI * 2); ctx.stroke();
-    ctx.restore();
-    ctx.fillStyle = held ? C[l] + '55' : 'rgba(255,255,255,0.05)';
-    ctx.beginPath(); ctx.arc(x, g.hitY, r - 6, 0, Math.PI * 2); ctx.fill();
-    if (since < 140) { ctx.fillStyle = `rgba(255,255,255,${0.25 * (1 - since / 140)})`; ctx.beginPath(); ctx.arc(x, g.hitY, r * 0.9, 0, Math.PI * 2); ctx.fill(); }
-  }
-  // notes
-  const vis = [];
-  for (const n of gm.notes) {
-    const tt = gm.noteTime(n);
-    if (tt - now > A + 100) break;
-    if (n.state === 2) continue;
-    if (tt + n.len < now - 200) continue;
-    vis.push(n);
-  }
-  for (let i = vis.length - 1; i >= 0; i--) {
-    const n = vis[i], tt = gm.noteTime(n), x = laneCx(g, n.lane), c = C[n.lane];
-    const r = g.padR * 0.78;
-    if (n.len) {   // hold: a glowing tube to its end
-      const y1 = n.state === 1 ? g.hitY : Math.min(g.hitY + 60, yAt(g, tt - now, A));
-      const y2 = Math.max(g.topY - 40, yAt(g, tt + n.len - now, A));
-      ctx.save(); ctx.shadowColor = c; ctx.shadowBlur = n.state === 1 ? 26 : 12;
-      ctx.fillStyle = c + (n.state === 1 ? 'dd' : '88');
-      rrect(x - r * 0.42, y2, r * 0.84, Math.max(0, y1 - y2), r * 0.42); ctx.fill(); ctx.restore();
-      ctx.fillStyle = 'rgba(255,255,255,0.35)'; rrect(x - r * 0.14, y2 + 6, r * 0.28, Math.max(0, y1 - y2 - 12), r * 0.14); ctx.fill();
-      if (n.state === 1) continue;
-    }
-    const y = yAt(g, tt - now, A);
-    if (y > H + r) continue;
-    ctx.save();
-    ctx.shadowColor = c; ctx.shadowBlur = 22;
-    const og = ctx.createRadialGradient(x - r * 0.3, y - r * 0.35, r * 0.1, x, y, r);
-    og.addColorStop(0, '#ffffff'); og.addColorStop(0.35, c); og.addColorStop(1, c + 'aa');
-    ctx.fillStyle = og; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
-    ctx.restore();
-    ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.beginPath(); ctx.arc(x, y, r * 0.62, 0, Math.PI * 2); ctx.stroke();
-  }
-  // hit rings + sparks
-  const pn = performance.now();
-  gm.rings = gm.rings.filter(rg => pn - rg.at < 380);
-  for (const rg of gm.rings) {
-    const k = (pn - rg.at) / 380, x = laneCx(g, rg.lane);
-    ctx.globalAlpha = 1 - k; ctx.lineWidth = 4 * (1 - k) + 1; ctx.strokeStyle = rg.j === 'perfect' ? '#ffffff' : C[rg.lane];
-    ctx.beginPath(); ctx.arc(x, g.hitY, g.padR * (1 + k * 1.1), 0, Math.PI * 2); ctx.stroke();
-  }
-  for (const f of gm.fx) {
-    f.x += f.vx; f.y += f.vy; f.vy += 0.22; f.life -= 0.035;
-    ctx.globalAlpha = Math.max(0, f.life); ctx.fillStyle = C[f.lane] || '#fff';
-    ctx.beginPath(); ctx.arc(laneCx(g, f.lane) + f.x, g.hitY + f.y, 2.5, 0, Math.PI * 2); ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-  gm.fx = gm.fx.filter(f => f.life > 0);
-  // judgment
-  const jd = gm.judge, age = jd ? pn - jd.at : 9e9;
-  ctx.textAlign = 'center';
-  if (age < 550) {
-    const k = 1 + Math.max(0, 0.2 - age / 1000);
-    ctx.globalAlpha = 1 - age / 550;
-    ctx.font = `700 ${Math.round(30 * k)}px "Chakra Petch", sans-serif`;
-    ctx.fillStyle = { perfect: '#fff27a', great: '#2ee6ff', good: '#c9a8ff', miss: '#ff5a6e' }[jd.text] || '#ff5a6e';
-    const jy = g.hitY - g.padR - 70;
-    ctx.fillText(jd.text.toUpperCase(), W / 2, jy);
-    if (jd.sub) { ctx.font = '600 14px Inter, sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.fillText(jd.sub, W / 2, jy + 22); }
-    ctx.globalAlpha = 1;
-  }
-  if (gm.combo >= 5) {
-    ctx.fillStyle = 'rgba(255,255,255,0.16)'; ctx.font = `700 ${Math.round(Math.min(110, W * 0.26))}px "Chakra Petch", sans-serif`;
-    ctx.fillText(gm.combo, W / 2, H * 0.42);
-    ctx.font = '700 16px "Chakra Petch", sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.55)';
-    ctx.fillText(`COMBO  ×${gm.mult}`, W / 2, H * 0.42 + 26);
-  }
-  // countdown before a clip starts
-  if (gm.mode === 'clip' && gm.state === 'play' && now < 0) {
-    const s = Math.ceil(-now / (LEAD_IN / 3));
-    const f = (-now % (LEAD_IN / 3)) / (LEAD_IN / 3);
-    ctx.globalAlpha = Math.min(1, f * 2); ctx.fillStyle = '#fff';
-    ctx.font = `700 ${Math.round(90 + 30 * f)}px "Chakra Petch", sans-serif`;
-    ctx.fillText(s > 3 ? 3 : s, W / 2, H * 0.4);
-    ctx.globalAlpha = 1;
-  }
-}
-function rrect(x, y, w, h, r) { r = Math.min(r, w / 2, h / 2); ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+function draw(gm, now) { LLRender.draw(ctx, W, H, gm, now, theme(), settings.skin); }
 
 // input: each touch picks the lane under it
 const touchLane = new Map();
 function laneAt(clientX) {
-  const g = geom(game), x = clientX - cv.getBoundingClientRect().left;
+  const g = LLRender.geom(W, H, game.lanes), x = clientX - cv.getBoundingClientRect().left;
   return Math.max(0, Math.min(g.lanes - 1, Math.floor((x - g.left) / g.laneW)));
 }
 cv.addEventListener('pointerdown', e => { e.preventDefault(); if (!game) return; const l = laneAt(e.clientX); touchLane.set(e.pointerId, l); game.press(l, e.pointerId); });
@@ -698,108 +580,139 @@ addEventListener('keydown', e => { if (!game || e.repeat) return; const l = KEYS
 addEventListener('keyup', e => { if (!game) return; const l = KEYS[game.lanes][e.key]; if (l != null) game.release('k' + e.key, l); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && game && game.mode === 'clip' && game.state === 'play') game.pause(); });
 
-/* ---------- 7b. Listen mode ----------
-   Spotify's audio can't be read by apps, so the game listens with the
-   microphone while the song plays (on this phone's speaker, or better, on
-   another speaker or computer), records it, and analyzes the recording like
-   a clip. The recording is mapped onto the song's timeline using Spotify's
-   playback position, then only the analysis is kept; the audio is discarded. */
-const listen = { track: null, rec: null };
-async function openListen(track) {
-  listen.track = track;
-  showScreen('listen');
-  $('lsTitle').textContent = track.name;
-  $('lsArtist').textContent = artistsOf(track);
-  const im = track.album.images; $('lsArt').src = im.length ? im[0].url : 'icon-192.png';
-  $('lsStatus').textContent = 'Play the song once while the game listens. Keep the room quiet and the volume up.';
-  $('lsStart').classList.remove('hidden'); $('lsStop').classList.add('hidden'); $('lsPlay').classList.add('hidden'); $('lsTime').textContent = ''; $('lsBar').style.width = '0';
-  const sel = $('lsDevice'); sel.textContent = '';
+/* ---------- 7b. Level builder (Listen mode) ----------
+   Spotify's audio can't be read by apps, so the builder plays each liked song
+   through Spotify once (best on a computer or speaker near the phone), listens
+   with the microphone, analyzes the recording and saves the full-song level.
+   It works through your likes one at a time; rows stay greyed until ready.
+   Only the analysis is kept; the recording is thrown away. */
+const builder = { running: false, deviceId: store.get('buildDevice', ''), status: {}, cur: null, mic: null, msg: '' };
+const fmtT = ms => { const s = Math.max(0, Math.round(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+
+async function refreshDevices() {
+  const sel = $('bdDevice'); sel.textContent = '';
   let devs = [];
   try { const j = await apiJson('/me/player/devices'); devs = (j && j.devices) || []; } catch {}
-  if (!devs.length) { const o = document.createElement('option'); o.value = ''; o.textContent = 'No Spotify device found: open Spotify, then reopen this'; sel.appendChild(o); }
-  for (const d of devs) { const o = document.createElement('option'); o.value = d.id; o.textContent = d.name + ' (' + d.type.toLowerCase() + ')'; if (d.type !== 'Smartphone') o.selected = true; sel.appendChild(o); }
+  if (!devs.length) { const o = document.createElement('option'); o.value = ''; o.textContent = 'Open Spotify on your computer or phone first'; sel.appendChild(o); }
+  const pref = devs.find(d => d.id === builder.deviceId) || devs.find(d => d.type !== 'Smartphone') || devs[0];
+  for (const d of devs) { const o = document.createElement('option'); o.value = d.id; o.textContent = d.name + ' (' + d.type.toLowerCase() + ')'; o.selected = pref && d.id === pref.id; sel.appendChild(o); }
+  builder.deviceId = sel.value; store.set('buildDevice', builder.deviceId);
 }
-async function startListening() {
-  const tr = listen.track, devId = $('lsDevice').value;
-  if (!devId) { dialog('No speaker picked', 'Open the Spotify app on this phone or your computer so it shows up, then come back.', true); return; }
-  let stream;
-  try { setAudioSession('play-and-record'); stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
-  catch (e) { dialog('Microphone needed', 'Listen mode needs the microphone to hear the song. Allow it in Safari\'s settings for this site, then try again.'); return; }
-  const c = audioCtx();
-  const src = c.createMediaStreamSource(stream);
-  const proc = c.createScriptProcessor(4096, 1, 1);
-  const mute = c.createGain(); mute.gain.value = 0;
-  const step = Math.max(1, Math.floor(c.sampleRate / 22050));   // light decimation while recording
-  const rec = listen.rec = { stream, src, proc, mute, chunks: [], n: 0, rate: c.sampleRate / step, marks: [], level: 0, clock: new SpotifyClock(tr, true, devId), stopped: false };
+async function ensureMic() {
+  if (builder.mic) return builder.mic;
+  setAudioSession('play-and-record');
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  const c = audioCtx(), src = c.createMediaStreamSource(stream), proc = c.createScriptProcessor(4096, 1, 1), mute = c.createGain();
+  mute.gain.value = 0;
+  const step = Math.max(1, Math.floor(c.sampleRate / 22050));
+  const mic = builder.mic = { stream, src, proc, mute, step, rate: c.sampleRate / step };
   proc.onaudioprocess = e => {
-    if (rec.stopped) return;
+    const rec = builder.cur; if (!rec || rec.done) return;
     const d = e.inputBuffer.getChannelData(0), out = new Float32Array(Math.floor(d.length / step));
     let e2 = 0;
-    for (let i = 0; i < out.length; i++) { let s = 0; for (let k = 0; k < step; k++) s += d[i * step + k]; out[i] = s / step; e2 += out[i] * out[i]; }
+    for (let i = 0; i < out.length; i++) { let v = 0; for (let k = 0; k < step; k++) v += d[i * step + k]; out[i] = v / step; e2 += out[i] * out[i]; }
     rec.chunks.push(out); rec.n += out.length;
-    rec.level = Math.max(rec.level * 0.85, Math.sqrt(e2 / out.length));   // smoothed peak
-    if (!rec.clock.paused) rec.marks.push([rec.clock.now(), rec.n / rec.rate * 1000]);
+    const lvl = Math.sqrt(e2 / out.length); rec.level = Math.max(rec.level * 0.85, lvl); rec.peak = Math.max(rec.peak, lvl);
+    if (!rec.clock.paused) rec.marks.push([rec.clock.now(), rec.n / mic.rate * 1000]);
   };
   src.connect(proc); proc.connect(mute); mute.connect(c.destination);
-  $('lsStart').classList.add('hidden'); $('lsStop').classList.remove('hidden');
-  $('lsStatus').textContent = 'Starting the song…';
-  const ok = await rec.clock.start();
-  if (!ok) { stopListening(false); return; }
-  rec.started = performance.now();
-  const dur = tr.duration_ms;
-  const tickUI = () => {
-    if (rec.stopped) return;
-    const pos = rec.clock.now();
-    const fmt = ms => { const s = Math.max(0, Math.round(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
-    $('lsTime').textContent = fmt(pos) + ' / ' + fmt(dur);
-    $('lsBar').style.width = Math.min(100, pos / dur * 100) + '%';
-    $('lsMeter').style.width = Math.min(100, rec.level * 900) + '%';
-    const quiet = performance.now() - rec.started > 4000 && rec.level < 0.004;
-    $('lsStatus').textContent = rec.clock.paused ? 'Spotify paused. If your phone stopped the music when the mic turned on, pick your computer or a speaker above and start again.'
-      : quiet ? 'It\'s very quiet. Turn the volume up, or play it on a nearby speaker.' : 'Listening… the level builds when the song ends.';
-    if (pos >= dur - 1500 || rec.clock.ended) { stopListening(true); return; }
-    requestAnimationFrame(tickUI);
-  };
-  tickUI();
+  return mic;
 }
-async function stopListening(build) {
-  const rec = listen.rec; if (!rec || rec.stopped) return;
-  rec.stopped = true;
-  try { rec.proc.disconnect(); rec.src.disconnect(); rec.mute.disconnect(); } catch {}
-  rec.stream.getTracks().forEach(t => t.stop());
-  setAudioSession('playback');
+function closeMic() {
+  const m = builder.mic; if (!m) return;
+  try { m.proc.disconnect(); m.src.disconnect(); m.mute.disconnect(); } catch {}
+  m.stream.getTracks().forEach(t => t.stop());
+  builder.mic = null; setAudioSession('playback');
+}
+function setRow(id, st) { builder.status[id] = st; renderBuilder(); renderTracks(); }
+
+async function buildOne(tr) {
+  const mic = builder.mic;
+  const rec = builder.cur = { track: tr, chunks: [], n: 0, marks: [], level: 0, peak: 0, done: false, clock: new SpotifyClock(tr, true, builder.deviceId) };
+  setRow(tr.id, 'building');
+  if (!await rec.clock.start()) { rec.done = true; builder.cur = null; setRow(tr.id, 'queued'); return 'stop'; }
+  const t0 = performance.now(); let pausedSince = 0, retried = false;
+  while (builder.running) {
+    await sleep(250);
+    const pos = rec.clock.now();
+    renderBuilder();
+    if (pos >= tr.duration_ms - 1500 || rec.clock.ended) break;
+    if (rec.clock.paused) {
+      pausedSince = pausedSince || performance.now();
+      if (performance.now() - pausedSince > 4000) {
+        if (!retried) { retried = true; pausedSince = 0; try { await api('/me/player/play?device_id=' + encodeURIComponent(builder.deviceId), { method: 'PUT' }); } catch {} continue; }
+        builder.msg = 'Spotify stopped playing. If you picked this phone, it pauses Spotify when the mic is on: pick your computer or a speaker.';
+        rec.done = true; await rec.clock.stop(true); builder.cur = null; setRow(tr.id, 'queued'); return 'stop';
+      }
+    } else pausedSince = 0;
+    if (performance.now() - t0 > 20000 && rec.peak < 0.004) {
+      builder.msg = 'The mic can\'t hear the music. Turn the volume up and keep the phone near the speaker.';
+      rec.done = true; await rec.clock.stop(true); builder.cur = null; setRow(tr.id, 'queued'); return 'stop';
+    }
+  }
+  rec.done = true;
   await rec.clock.stop(true);
-  $('lsStop').classList.add('hidden');
-  if (!build || rec.n < rec.rate * 20) { $('lsStart').classList.remove('hidden'); $('lsStatus').textContent = build ? 'That was too short to build a level (needs 20 seconds or more).' : 'Stopped.'; return; }
-  $('lsStatus').textContent = 'Building the full level from what it heard…';
-  await sleep(30);
+  builder.cur = null;
+  if (!builder.running) { setRow(tr.id, 'queued'); return 'stop'; }
   try {
-    // join and resample the recording to 22.05 kHz
     const all = new Float32Array(rec.n); let o = 0; for (const ch of rec.chunks) { all.set(ch, o); o += ch.length; }
     rec.chunks = [];
-    const outLen = Math.floor(all.length / rec.rate * LLAnalysis.SR), x = new Float32Array(outLen), r = rec.rate / LLAnalysis.SR;
+    const outLen = Math.floor(all.length / mic.rate * LLAnalysis.SR), x = new Float32Array(outLen), r = mic.rate / LLAnalysis.SR;
     for (let i = 0; i < outLen; i++) { const p = i * r, j = Math.floor(p), f = p - j; x[i] = all[j] * (1 - f) + (all[j + 1] || 0) * f; }
     const an = LLAnalysis.analyzeSamples(x);
-    // recording time -> song time
     const marks = rec.marks.filter(m => m[1] > 3000);
     const offset = marks.length ? median(marks.map(m => m[0] - m[1])) : 0;
     const level = { v: 1, bpm: an.bpm, period: an.period, phase: ((an.phase + offset) % an.period + an.period) % an.period, duration: an.duration + offset,
       onsets: an.onsets.map(on => ({ ...on, t: on.t + offset })).filter(on => on.t > 0), at: Date.now() };
-    await idb.set(listen.track.id, level);
-    markListened(listen.track.id, true);
-    const bpm = store.get('bpm', {}); bpm[listen.track.id] = Math.round(an.bpm); store.set('bpm', bpm);
-    $('lsStatus').textContent = `Done: ${Math.round(an.bpm)} BPM, ${level.onsets.length} hits found. Your full level is ready.`;
-    $('lsPlay').classList.remove('hidden');
-  } catch (e) { $('lsStatus').textContent = 'Could not build the level: ' + e.message; $('lsStart').classList.remove('hidden'); }
+    await idb.set(tr.id, level);
+    markListened(tr.id, true);
+    const bpm = store.get('bpm', {}); bpm[tr.id] = Math.round(an.bpm); store.set('bpm', bpm);
+    setRow(tr.id, 'ready');
+  } catch (e) { setRow(tr.id, 'failed'); }
+  return 'ok';
+}
+async function startBuilder() {
+  if (builder.running) return;
+  if (!builder.deviceId) { await refreshDevices(); if (!builder.deviceId) { dialog('No Spotify speaker found', 'Open Spotify on your computer (best) or this phone and play anything for a second, then tap Start again.', true); return; } }
+  try { await ensureMic(); }
+  catch { dialog('Microphone needed', 'The builder listens to each song with the microphone. Allow the mic for this site in Safari, then try again.'); return; }
+  builder.running = true; builder.msg = '';
+  renderBuilder();
+  while (builder.running) {
+    const next = tracks.find(t => !listened.has(t.id) && builder.status[t.id] !== 'failed');
+    if (!next) { builder.msg = 'All your loaded likes are built.'; break; }
+    if (await buildOne(next) === 'stop') break;
+    if (builder.running) await sleep(1500);
+  }
+  builder.running = false; closeMic(); renderBuilder();
+}
+function stopBuilder() { builder.running = false; renderBuilder(); }
+function renderBuilder() {
+  if (!$('builder')) return;
+  const ready = tracks.filter(t => listened.has(t.id)).length;
+  $('bdCount').textContent = `${ready} of ${tracks.length} full levels ready`;
+  $('bdToggle').textContent = builder.running ? 'Pause building' : ready < tracks.length ? 'Start building' : 'All built';
+  $('bdToggle').disabled = !builder.running && ready >= tracks.length && tracks.length > 0;
+  const rec = builder.cur;
+  if (rec) {
+    const pos = rec.clock.now();
+    $('bdNow').textContent = `Listening: ${rec.track.name} · ${fmtT(pos)} / ${fmtT(rec.track.duration_ms)}`;
+    $('bdBar').style.width = Math.min(100, pos / rec.track.duration_ms * 100) + '%';
+    $('bdMeter').style.width = Math.min(100, rec.level * 900) + '%';
+  } else {
+    $('bdNow').textContent = builder.msg || (builder.running ? 'Starting the next song…' : 'Plays each song once and listens with the mic. Keep this screen open and the phone near the speaker.');
+    $('bdBar').style.width = '0'; $('bdMeter').style.width = '0';
+  }
+  $('bdLive').classList.toggle('hidden', !rec);
 }
 
 /* ---------- 8. screens ---------- */
-const SCREENS = ['setup', 'library', 'game', 'results', 'listen'];
+const SCREENS = ['setup', 'library', 'game', 'results', 'settings'];
 function showScreen(id) { SCREENS.forEach(s => $(s).classList.toggle('hidden', s !== id)); }
 function setBg(url) { $('bg').style.backgroundImage = url && /^https:\/\/i\.scdn\.co\//.test(url) ? `url("${url}")` : ''; }
 
 let diff = store.get('diff', 'normal');
-let playMode = store.get('playMode', 'clip');
+let playMode = store.get('playMode2', 'full');
 let groupBy = store.get('groupBy', 'recent');
 let tracks = [], likesOffset = 0, likesTotal = Infinity, lastPlayed = null, lastMode = 'clip';
 const WANT = 20;
@@ -813,6 +726,7 @@ function genreOf(tr) { const a = tr.artists[0]; return (a && meta.genre[a.id]) |
 function tempoOf(tr) { const b = store.get('bpm', {})[tr.id]; if (!b) return 'Tempo found when you play'; return b < 95 ? 'Chill (under 95 BPM)' : b < 125 ? 'Groove (95–125 BPM)' : b < 150 ? 'Fast (125–150 BPM)' : 'Frantic (150+ BPM)'; }
 
 function renderSegs() {
+  if ($('builder')) $('builder').classList.toggle('hidden', playMode !== 'full');
   document.querySelectorAll('#groupSeg button').forEach(b => { b.classList.toggle('on', b.dataset.g === groupBy); b.setAttribute('aria-checked', b.dataset.g === groupBy); });
   document.querySelectorAll('#modeSeg button').forEach(b => { b.classList.toggle('on', b.dataset.m === playMode); b.setAttribute('aria-checked', b.dataset.m === playMode); });
   $('modeNote').textContent = playMode === 'clip' ? 'Notes are built from the real audio of a 30-second clip, played right here.' : 'Whole songs through Spotify (Premium). Each song is listened to once with the mic, then its full level is built from the real audio.';
@@ -827,8 +741,20 @@ function trackRow(tr, best) {
   const n = document.createElement('div'); n.className = 'n'; n.textContent = tr.name;
   const a = document.createElement('div'); a.className = 'a';
   const bpm = store.get('bpm', {})[tr.id];
-  a.textContent = artistsOf(tr) + (bpm ? ' · ' + bpm + ' BPM' : '') + (playMode === 'full' ? (listened.has(tr.id) ? ' · full level ready' : ' · needs one listen') : '');
+  a.textContent = artistsOf(tr) + (bpm ? ' · ' + bpm + ' BPM' : '');
   const pills = document.createElement('div'); pills.className = 'pills';
+  const locked = playMode === 'full' && !listened.has(tr.id);
+  if (locked) {
+    li.classList.add('locked');
+    const st = builder.status[tr.id];
+    const badge = document.createElement('span'); badge.className = 'badge' + (st === 'building' ? ' live' : '');
+    badge.textContent = st === 'building' ? 'Listening now…' : st === 'failed' ? 'Couldn\'t build' : 'Waiting to be built';
+    const clip = document.createElement('button'); clip.className = 'pill clipbtn'; clip.textContent = 'Play 30s clip';
+    clip.addEventListener('click', e => { e.stopPropagation(); play(tr, diff, 'clip'); });
+    pills.append(badge, clip);
+    t.append(n, a, pills); li.append(img, t);
+    return li;
+  }
   for (const d of ['easy', 'normal', 'hard']) {
     const b = document.createElement('button'); b.className = 'pill ' + d;
     const g = (best[tr.id + '|' + d + '|' + playMode] || {}).grade;
@@ -904,7 +830,9 @@ async function loadLikes(more) {
       : 'No liked songs with clips found. Try search, or Full song mode.';
     $('moreBtn').classList.toggle('hidden', likesOffset >= likesTotal);
     renderTracks();
+    renderBuilder();
     fillGenres();
+    if (!builder.deviceId) refreshDevices();
   } catch (e) { $('libStatus').textContent = 'Could not load your likes: ' + e.message; $('moreBtn').classList.remove('hidden'); }
   finally { loadingLikes = false; }
 }
@@ -943,6 +871,7 @@ async function runSearch(q) {
 
 async function play(track, d, mode) {
   if (d) { diff = d; store.set('diff', d); }
+  if (builder.running) { stopBuilder(); builder.msg = 'Paused while you play. Tap Start building to carry on.'; }
   audioCtx();                       // unlock audio inside the tap
   if (game) game.destroy(false);
   lastPlayed = track;
@@ -951,7 +880,7 @@ async function play(track, d, mode) {
   let level = null;
   if (lastMode === 'full') {
     level = await idb.get(track.id);
-    if (!level) { game = null; return openListen(track); }
+    if (!level) { game = null; dialog('Not built yet', 'This song\'s full level hasn\'t been built yet. Start the builder on the song list, or play its 30-second clip.'); return; }
   }
   game = new Game(track, diff, lastMode);
   game.level = level;
@@ -993,7 +922,7 @@ $('connectBtn').onclick = login;
 $('demoBtn').onclick = $('demoBtn2').onclick = () => play(DEMO, diff, 'clip');
 $('moreBtn').onclick = () => loadLikes(true);
 $('groupSeg').onclick = e => { const g = e.target.dataset && e.target.dataset.g; if (!g) return; groupBy = g; store.set('groupBy', g); renderSegs(); renderTracks(); };
-$('modeSeg').onclick = e => { const m = e.target.dataset && e.target.dataset.m; if (!m || m === playMode) return; playMode = m; store.set('playMode', m); renderSegs(); renderTracks(); };
+$('modeSeg').onclick = e => { const m = e.target.dataset && e.target.dataset.m; if (!m || m === playMode) return; playMode = m; store.set('playMode2', m); renderSegs(); renderTracks(); };
 $('search').addEventListener('input', e => { clearTimeout(searchTimer); const v = e.target.value; searchTimer = setTimeout(() => runSearch(v), 350); });
 $('search').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(searchTimer); runSearch(e.target.value); e.target.blur(); } });
 $('clearSearch').onclick = () => { $('search').value = ''; runSearch(''); };
@@ -1010,17 +939,58 @@ $('offset').value = settings.offset; $('offsetVal').textContent = settings.offse
 $('offset').oninput = e => { settings.offset = +e.target.value; store.set('offset', settings.offset); $('offsetVal').textContent = settings.offset + ' ms'; };
 $('hitSounds').checked = settings.hitSounds;
 $('hitSounds').onchange = e => { settings.hitSounds = e.target.checked; store.set('hitSounds', settings.hitSounds); };
-$('lsStart').onclick = startListening;
-$('lsStop').onclick = () => stopListening(true);
-$('lsBack').onclick = () => { stopListening(false); $('lsPlay').classList.add('hidden'); quit(); };
-$('lsPlay').onclick = () => { $('lsPlay').classList.add('hidden'); play(listen.track, diff, 'full'); };
-$('relisten').onclick = async () => { if (lastPlayed) { await idb.del(lastPlayed.id); markListened(lastPlayed.id, false); openListen(lastPlayed); } };
+$('bdToggle').onclick = () => builder.running ? stopBuilder() : startBuilder();
+$('bdDevice').onchange = e => { builder.deviceId = e.target.value; store.set('buildDevice', builder.deviceId); };
+$('bdRefresh').onclick = refreshDevices;
+$('relisten').onclick = async () => { if (!lastPlayed) return; await idb.del(lastPlayed.id); markListened(lastPlayed.id, false); delete builder.status[lastPlayed.id]; quit(); builder.msg = 'Queued to rebuild. Tap Start building.'; renderBuilder(); };
+
+// ---- settings: look, colours, mode, sign-in sharing ----
+function applyLook() {
+  const th = theme();
+  document.body.classList.remove('skin-glow', 'skin-depth', 'skin-lcd');
+  document.body.classList.add('skin-' + settings.skin);
+  const r = document.documentElement.style;
+  r.setProperty('--pink', th.colors[0]); r.setProperty('--amber', th.colors[1]); r.setProperty('--cyan', th.colors[2]); r.setProperty('--violet', th.colors[3]); r.setProperty('--ink-lcd', th.ink);
+  document.querySelectorAll('#skinPick button').forEach(b => b.classList.toggle('on', b.dataset.s === settings.skin));
+  document.querySelectorAll('#themePick button').forEach(b => b.classList.toggle('on', b.dataset.t === settings.theme));
+}
+(() => {
+  const sp = $('skinPick'), tp = $('themePick');
+  for (const [k, name] of Object.entries(SKINS)) { const b = document.createElement('button'); b.dataset.s = k; b.className = 'skincard sk-' + k; const pv = document.createElement('i'); const lb = document.createElement('span'); lb.textContent = name; b.append(pv, lb); sp.appendChild(b); }
+  for (const [k, th] of Object.entries(THEMES)) { const b = document.createElement('button'); b.dataset.t = k; b.className = 'swatch'; b.setAttribute('aria-label', th.name); b.style.background = `conic-gradient(${th.colors.join(',')},${th.colors[0]})`; const lb = document.createElement('span'); lb.textContent = th.name; b.appendChild(lb); tp.appendChild(b); }
+  sp.onclick = e => { const b = e.target.closest('button'); if (!b) return; settings.skin = b.dataset.s; store.set('skin', settings.skin); applyLook(); };
+  tp.onclick = e => { const b = e.target.closest('button'); if (!b) return; settings.theme = b.dataset.t; store.set('theme', settings.theme); applyLook(); };
+})();
+let settingsBack = 'library';
+const openSettings = () => { settingsBack = document.querySelector('.screen:not(.hidden)')?.id || 'library'; $('shareRow').classList.toggle('hidden', !store.get('tok')); showScreen('settings'); };
+$('gearBtn').onclick = $('gearBtn2').onclick = openSettings;
+$('settingsDone').onclick = () => { showScreen(settingsBack === 'settings' ? 'library' : settingsBack); renderSegs(); renderTracks(); };
+// Home-screen apps on iPhone keep their own storage, so a sign-in made in Safari can be carried over with a code.
+$('copySignin').onclick = async () => {
+  const t = store.get('tok'); if (!t) return;
+  const code = 'LL1.' + btoa(JSON.stringify({ r: t.refresh, c: clientId() }));
+  try { await navigator.clipboard.writeText(code); $('copySignin').textContent = 'Copied. Paste it in the home-screen app'; } catch { $('copySignin').textContent = 'Couldn\'t copy'; }
+};
+$('pasteSignin').onclick = async () => {
+  let txt = '';
+  try { txt = (await navigator.clipboard.readText()).trim(); } catch {}
+  if (!txt.startsWith('LL1.')) { dialog('No sign-in code found', 'Open the game in Safari, go to Settings, tap "Copy sign-in for the home-screen app", then come back here and paste.'); return; }
+  try {
+    const j = JSON.parse(atob(txt.slice(4)));
+    store.set('clientId', j.c); store.set('tok', { access: '', refresh: j.r, exp: 0 });
+    if (!await getToken()) throw new Error('expired');
+    showScreen('library'); loadLikes(false);
+  } catch { store.del('tok'); dialog('That code didn\'t work', 'Sign in again in Safari and copy a fresh code.'); }
+};
+applyLook();
 renderSegs();
 
 (async () => {
   if (EMBED) { document.body.classList.add('embed'); showScreen('setup'); return; }
   await handleRedirect();
-  if (store.get('tok')) { showScreen('library'); loadLikes(false); }
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  $('pasteRow').classList.toggle('hidden', !standalone);
+  if (store.get('tok')) { showScreen('library'); loadLikes(false); refreshDevices(); }
   else showScreen('setup');
 })();
 

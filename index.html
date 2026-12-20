@@ -14,8 +14,8 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=4">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Inter:wght@400;600&family=VT323&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
 <div id="bg"></div>
@@ -23,6 +23,7 @@
 <!-- Setup: connect Spotify -->
 <section id="setup" class="screen">
   <div class="wrap">
+    <div class="toprow"><span></span><button id="gearBtn2" class="icon" aria-label="Settings">⚙</button></div>
     <h1 class="logo">Liked<br>Lanes</h1>
     <p class="lead">A thumb-tapping rhythm game built from the songs you've liked on Spotify. Every level is made by listening to the real song.</p>
 
@@ -35,6 +36,10 @@
         <button id="copyRedirect" class="ghost">Copy</button>
       </div>
       <button id="connectBtn" class="primary">Connect Spotify</button>
+      <div id="pasteRow" class="hidden">
+        <p class="small">Already signed in on Safari? This home-screen app keeps its own storage. Copy your sign-in from Safari's Settings, then:</p>
+        <button id="pasteSignin" class="ghost wide">Paste sign-in from Safari</button>
+      </div>
     </div>
 
     <div class="card">
@@ -53,12 +58,13 @@
 <section id="library" class="screen hidden">
   <header class="libhead">
     <h1 class="logo small-logo">Liked Lanes</h1>
+    <button id="gearBtn" class="icon" aria-label="Settings">⚙</button>
     <div class="searchrow">
       <input id="search" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" placeholder="Search any song on Spotify" aria-label="Search Spotify">
     </div>
     <div class="seg" id="modeSeg" role="radiogroup" aria-label="Play mode">
-      <button data-m="clip">30s clip</button>
       <button data-m="full">Full song</button>
+      <button data-m="clip">30s clip</button>
     </div>
     <div class="seg" id="groupSeg" role="radiogroup" aria-label="Group songs by">
       <button data-g="recent">Recent</button>
@@ -71,6 +77,16 @@
     <ul id="searchList" class="tracklist"></ul>
   </div>
   <p class="small pad" id="modeNote"></p>
+  <div id="builder" class="card builder full-only">
+    <div class="row bdtop"><b id="bdCount">0 of 0 full levels ready</b><button id="bdToggle" class="primary small-btn">Start building</button></div>
+    <label for="bdDevice">Play songs on</label>
+    <div class="row"><select id="bdDevice"></select><button id="bdRefresh" class="ghost" aria-label="Refresh speakers">↻</button></div>
+    <div id="bdLive" class="hidden">
+      <div class="lsprog"><i id="bdBar"></i></div>
+      <div class="row lsrow"><span class="small">Mic</span><div class="lsmeter"><i id="bdMeter"></i></div></div>
+    </div>
+    <p id="bdNow" class="small"></p>
+  </div>
   <p class="small pad" id="libStatus">Loading your likes…</p>
   <ul id="tracks" class="tracklist"></ul>
   <div class="pad">
@@ -81,14 +97,7 @@
       <input id="manualName2" type="text" autocomplete="off" placeholder="Song name (optional)">
       <button id="manualBtn2" class="primary">Play along with my song</button>
     </details>
-    <details class="settings">
-      <summary>Settings</summary>
-      <label for="offset">Timing offset: <b id="offsetVal">0 ms</b></label>
-      <input id="offset" type="range" min="-250" max="250" step="5" value="0">
-      <p class="small">Raise it if notes feel early, lower it if they feel late. With Bluetooth headphones try +150.</p>
-      <label class="check"><input id="hitSounds" type="checkbox"> Tap sounds during Spotify songs</label>
-      <button id="logoutBtn" class="ghost">Disconnect Spotify</button>
-    </details>
+
   </div>
 </section>
 
@@ -119,24 +128,25 @@
   </div>
 </section>
 
-<!-- Listen mode -->
-<section id="listen" class="screen hidden">
-  <div class="wrap center">
-    <img id="lsArt" class="lsart" alt="">
-    <h2 id="lsTitle"></h2>
-    <p id="lsArtist" class="small"></p>
-    <div class="card left">
-      <label for="lsDevice">Play the song on</label>
-      <select id="lsDevice"></select>
-      <p class="small">Best results: play it on your computer or a speaker and hold your phone near it. Your phone's own speaker may get paused when the mic turns on.</p>
-      <div class="lsprog"><i id="lsBar"></i></div>
-      <div class="row lsrow"><span class="small">Mic level</span><div class="lsmeter"><i id="lsMeter"></i></div><span id="lsTime" class="small"></span></div>
-      <p id="lsStatus"></p>
-      <button id="lsStart" class="primary">Start listening</button>
-      <button id="lsStop" class="ghost wide hidden">Stop and build from what it heard</button>
-      <button id="lsPlay" class="primary hidden">Play the full level</button>
+<!-- Settings -->
+<section id="settings" class="screen hidden">
+  <div class="wrap">
+    <div class="toprow"><h2>Settings</h2><button id="settingsDone" class="primary small-btn">Done</button></div>
+    <h3>Style</h3>
+    <div id="skinPick" class="skinpick"></div>
+    <h3>Colour</h3>
+    <div id="themePick" class="themepick"></div>
+    <h3>Timing</h3>
+    <label for="offset">Timing offset: <b id="offsetVal">0 ms</b></label>
+    <input id="offset" type="range" min="-250" max="250" step="5" value="0">
+    <p class="small">Raise it if notes feel early, lower it if they feel late. Bluetooth headphones often need about +150.</p>
+    <label class="check"><input id="hitSounds" type="checkbox"> Tap sounds during full songs</label>
+    <div id="shareRow">
+      <h3>Spotify</h3>
+      <p class="small">You stay signed in on this browser, including after updates. iPhone home-screen apps keep separate storage: copy your sign-in here in Safari and paste it there once.</p>
+      <button id="copySignin" class="ghost wide">Copy sign-in for the home-screen app</button>
+      <button id="logoutBtn" class="ghost wide">Disconnect Spotify</button>
     </div>
-    <button id="lsBack" class="ghost wide">Back to likes</button>
   </div>
 </section>
 
@@ -164,7 +174,8 @@
   </div>
 </div>
 
-<script src="analysis.js?v=4"></script>
-<script src="app.js?v=4"></script>
+<script src="analysis.js?v=5"></script>
+<script src="render.js?v=5"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>
