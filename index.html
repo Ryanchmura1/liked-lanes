@@ -24,7 +24,7 @@
 <section id="setup" class="screen">
   <div class="wrap">
     <h1 class="logo">Liked<br>Lanes</h1>
-    <p class="lead">A rhythm game built from the songs you've liked on Spotify. Your song plays in the Spotify app while you tap the lanes here.</p>
+    <p class="lead">A thumb-tapping rhythm game built from the songs you've liked on Spotify. Every level is made by listening to the real song.</p>
 
     <div class="card spotify-only">
       <label for="clientId">Spotify Client ID</label>
@@ -44,7 +44,7 @@
       <button id="manualBtn" class="primary">Play along with my song</button>
     </div>
     <button id="demoBtn" class="ghost wide">Try the built-in demo song</button>
-    <p class="small spotify-only">Spotify sign-in needs Premium and the Spotify app on this phone.</p>
+    <p class="small spotify-only">You sign in once; this phone remembers you. Full-song mode needs Spotify Premium.</p>
     <p class="small embed-only">Your liked-songs list and automatic playback live in the full version at <a href="https://ryanchmura1.github.io/liked-lanes/" style="color:var(--cyan)">ryanchmura1.github.io/liked-lanes</a>.</p>
   </div>
 </section>
@@ -56,6 +56,10 @@
     <div class="searchrow">
       <input id="search" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" placeholder="Search any song on Spotify" aria-label="Search Spotify">
     </div>
+    <div class="seg" id="modeSeg" role="radiogroup" aria-label="Play mode">
+      <button data-m="clip">30s clip</button>
+      <button data-m="full">Full song</button>
+    </div>
     <div class="seg" id="groupSeg" role="radiogroup" aria-label="Group songs by">
       <button data-g="recent">Recent</button>
       <button data-g="genre">Genre</button>
@@ -66,6 +70,7 @@
     <div class="pad row sr"><b id="searchHead">Searching…</b><button id="clearSearch" class="ghost">Clear</button></div>
     <ul id="searchList" class="tracklist"></ul>
   </div>
+  <p class="small pad" id="modeNote"></p>
   <p class="small pad" id="libStatus">Loading your likes…</p>
   <ul id="tracks" class="tracklist"></ul>
   <div class="pad">
@@ -95,6 +100,11 @@
     <button id="pauseBtn" class="icon" aria-label="Pause">II</button>
   </div>
   <div id="progress"><i></i></div>
+  <div id="loading" class="overlay hidden">
+    <div class="spinner"></div>
+    <h2 id="loadText">Listening to the song…</h2>
+    <p>Finding the beat, the hits and the melody.</p>
+  </div>
   <div id="countin" class="overlay hidden">
     <div class="ring" id="ring"></div>
     <h2 id="countTitle">Tap anywhere on the beat</h2>
@@ -132,6 +142,7 @@
   </div>
 </div>
 
+<script src="analysis.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

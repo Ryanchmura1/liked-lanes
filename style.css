@@ -78,3 +78,23 @@ button:focus-visible,.btn:focus-visible{outline:3px solid var(--cyan);outline-of
 .pill.easy{border-color:#20d5ff88}.pill.normal{border-color:#ffb02088}.pill.hard{border-color:#ff3d7f88}
 @media(max-width:380px){.pill{min-width:52px}}
 .tracklist li{align-items:flex-start}.tracklist img{width:72px;height:72px}
+/* v3 look */
+body{background:radial-gradient(120% 80% at 50% 0%,#24104d 0,#0b0820 60%) fixed}
+#bg{filter:blur(40px) brightness(.38) saturate(1.5)}
+#game::before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(11,8,32,.55),rgba(11,8,32,.2) 40%,rgba(11,8,32,.75));pointer-events:none}
+.libhead{gap:8px}
+.libhead .seg{order:2}
+#modeSeg button.on{background:linear-gradient(90deg,var(--pink),#ff6a4d)}
+#groupSeg button.on{background:rgba(255,255,255,.22)}
+.tracklist li{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.06);margin:8px 0;border-radius:18px;padding:10px;gap:14px}
+.tracklist li.sec{background:none;border:0;margin:0}
+.tracklist img{box-shadow:0 6px 18px rgba(0,0,0,.45);border-radius:12px}
+.tracklist .n{font-size:17px}
+.pill.easy{border-color:#2ee6ff99}.pill.normal{border-color:#ffc23d99}.pill.hard{border-color:#ff3d7f99}
+.pill:active{transform:scale(.96)}
+#loading{background:rgba(5,3,15,.55)}
+#loading p{color:var(--dim)}
+.spinner{width:64px;height:64px;border-radius:50%;border:5px solid rgba(255,255,255,.15);border-top-color:var(--pink);animation:spin .9s linear infinite;margin-bottom:8px}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spinner{animation-duration:3s}}
+#modeNote{margin-top:10px}

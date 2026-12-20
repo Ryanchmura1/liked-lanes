@@ -1,8 +1,9 @@
 /* Liked Lanes: a rhythm game built from your Spotify likes.
    Plain script, no build step. Sections:
-   1. helpers + storage   2. Spotify auth/API   3. tempo lookup (Deezer)
-   4. chart generator     5. clocks (Spotify / demo synth)
-   6. game loop + input + rendering   7. screens / UI wiring */
+   1. helpers + storage     2. Spotify auth/API      3. song clips (Apple previews)
+   4. beat-only charts      5. clocks (clip / Spotify / tap-along)
+   6. game + input          7. rendering             8. screens / UI wiring
+   Audio analysis lives in analysis.js (window.LLAnalysis). */
 (() => {
 'use strict';
 
@@ -13,24 +14,26 @@ const store = {
   set(k, v) { try { localStorage.setItem('ll_' + k, JSON.stringify(v)); } catch {} },
   del(k) { try { localStorage.removeItem('ll_' + k); } catch {} },
 };
-// EMBED: running inside Claude, where the page can't reach Spotify's API.
+// EMBED: running inside Claude, where the page can't reach Spotify or Apple.
 const EMBED = !!window.LL_EMBED;
 const REDIRECT = location.origin + location.pathname.replace(/index\.html$/, '');
 const SCOPES = 'user-library-read user-read-playback-state user-modify-playback-state user-read-currently-playing';
-const LANES = 4;
-const COLORS = ['#ff3d7f', '#ffb020', '#20d5ff', '#9b6bff'];
 const DIFF = {
-  easy:   { approach: 1650, label: 'Easy' },
-  normal: { approach: 1300, label: 'Normal' },
-  hard:   { approach: 1050, label: 'Hard' },
+  easy:   { approach: 1500, label: 'Easy',   lanes: 3 },
+  normal: { approach: 1250, label: 'Normal', lanes: 3 },
+  hard:   { approach: 1050, label: 'Hard',   lanes: 4 },
 };
-const WIN = { perfect: 50, great: 100, good: 150 };   // ms either side
+const LANE_COLORS = { 3: ['#ff3d7f', '#ffc23d', '#2ee6ff'], 4: ['#ff3d7f', '#ffc23d', '#2ee6ff', '#a77bff'] };
+const WIN = { perfect: 45, great: 90, good: 140 };   // ms either side
 const PTS = { perfect: 300, great: 200, good: 100 };
+const LEAD_IN = 2600;                                  // ms of countdown before a clip starts
 
 function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 function rngFrom(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 const pick = (r, arr) => arr[Math.floor(r() * arr.length)];
 const median = a => { const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const artistsOf = tr => tr.artists.map(a => a.name).join(', ');
 
 function dialog(title, text, showSpotifyLink) {
   $('dlgTitle').textContent = title;
@@ -40,28 +43,35 @@ function dialog(title, text, showSpotifyLink) {
   return new Promise(res => { $('dlgOk').onclick = () => { $('dialog').classList.add('hidden'); res(); }; });
 }
 
-/* ---------- 2. Spotify auth + API (PKCE, no server) ---------- */
+/* ---------- 2. Spotify auth + API (PKCE, no server) ----------
+   The refresh token is kept in this browser, so you sign in once. It is only
+   thrown away if Spotify itself says it is no longer valid. */
 const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 function randomStr(n) { const a = new Uint8Array(n); crypto.getRandomValues(a); return b64url(a).slice(0, n); }
+const clientId = () => store.get('clientId', '2db5627480fb44c2b27c189919b18070');
 
 async function login() {
-  const clientId = $('clientId').value.trim();
-  if (!/^[0-9a-f]{32}$/i.test(clientId)) { dialog('Check your Client ID', 'It should be 32 letters and numbers, copied from your app on developer.spotify.com.'); return; }
-  store.set('clientId', clientId);
+  const id = $('clientId').value.trim();
+  if (!/^[0-9a-f]{32}$/i.test(id)) { dialog('Check your Client ID', 'It should be 32 letters and numbers, copied from your app on developer.spotify.com.'); return; }
+  store.set('clientId', id);
   const verifier = randomStr(64);
   const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
   const state = randomStr(16);
   store.set('pkce', { verifier, state });
-  const p = new URLSearchParams({ client_id: clientId, response_type: 'code', redirect_uri: REDIRECT, code_challenge_method: 'S256', code_challenge: challenge, scope: SCOPES, state });
+  const p = new URLSearchParams({ client_id: id, response_type: 'code', redirect_uri: REDIRECT, code_challenge_method: 'S256', code_challenge: challenge, scope: SCOPES, state });
   location.href = 'https://accounts.spotify.com/authorize?' + p;
 }
 
+class AuthError extends Error {}
 async function tokenRequest(params) {
-  const res = await fetch('https://accounts.spotify.com/api/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params) });
+  let res;
+  try { res = await fetch('https://accounts.spotify.com/api/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params) }); }
+  catch { throw new Error('No connection to Spotify'); }
+  if (res.status === 400 || res.status === 401) throw new AuthError('Spotify sign-in expired');
   if (!res.ok) throw new Error('Spotify sign-in failed (' + res.status + ')');
   const j = await res.json();
   const old = store.get('tok', {});
-  store.set('tok', { access: j.access_token, refresh: j.refresh_token || old.refresh, exp: Date.now() + (j.expires_in - 60) * 1000 });
+  store.set('tok', { access: j.access_token, refresh: j.refresh_token || old.refresh, exp: Date.now() + (j.expires_in - 120) * 1000 });
 }
 
 async function handleRedirect() {
@@ -72,17 +82,19 @@ async function handleRedirect() {
   store.del('pkce');
   if (q.has('error')) { await dialog('Spotify said no', 'Login was cancelled or refused: ' + q.get('error')); return; }
   if (!pk || pk.state !== q.get('state')) { await dialog('Login expired', 'Please tap Connect Spotify again.'); return; }
-  try {
-    await tokenRequest({ grant_type: 'authorization_code', code: q.get('code'), redirect_uri: REDIRECT, client_id: store.get('clientId'), code_verifier: pk.verifier });
-  } catch (e) { await dialog('Login failed', e.message + '. Check the Redirect URI in your Spotify app matches exactly.'); }
+  try { await tokenRequest({ grant_type: 'authorization_code', code: q.get('code'), redirect_uri: REDIRECT, client_id: clientId(), code_verifier: pk.verifier }); }
+  catch (e) { await dialog('Login failed', e.message + '. Check the Redirect URI in your Spotify app matches exactly.'); }
 }
 
+let refreshing = null;
 async function getToken() {
   const t = store.get('tok');
   if (!t) return null;
   if (Date.now() < t.exp) return t.access;
-  try { await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh, client_id: store.get('clientId') }); }
-  catch { store.del('tok'); return null; }
+  if (!refreshing) refreshing = tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh, client_id: clientId() })
+    .catch(e => { if (e instanceof AuthError) store.del('tok'); throw e; })
+    .finally(() => { refreshing = null; });
+  try { await refreshing; } catch (e) { if (e instanceof AuthError) return null; throw e; }
   return store.get('tok').access;
 }
 
@@ -95,176 +107,197 @@ async function api(path, opts = {}) {
 }
 async function apiJson(path) { const r = await api(path); if (r.status === 204) return null; if (!r.ok) throw new Error('Spotify error ' + r.status); return r.json(); }
 
-/* ---------- 3. tempo lookup: Deezer's public API by ISRC (JSONP, no key) ---------- */
-let jsonpN = 0;
-function jsonp(url) {
-  return new Promise(res => {
-    const cb = '__dz' + (++jsonpN);
-    const s = document.createElement('script');
-    const done = v => { delete window[cb]; s.remove(); clearTimeout(timer); res(v); };
-    const timer = setTimeout(() => done(null), 6000);
-    window[cb] = d => done(d);
-    s.onerror = () => done(null);
-    s.src = url + (url.includes('?') ? '&' : '?') + 'output=jsonp&callback=' + cb;
-    document.head.appendChild(s);
-  });
+/* ---------- 3. song clips: Apple's free 30-second previews ----------
+   Spotify doesn't let apps read its audio, so each song is matched to its
+   iTunes preview by title, artist and length. The clip is analyzed in the
+   browser and played by the game itself, so notes and music line up exactly. */
+const norm = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\(.*?\)|\[.*?\]|\s-\s.*$|feat\..*$/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+function lev(a, b) { const m = a.length, n = b.length; if (!m || !n) return m || n; let prev = Array.from({ length: n + 1 }, (_, i) => i); for (let i = 1; i <= m; i++) { const cur = [i]; for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; } return prev[n]; }
+// 0..1: how well query q matches text, word by word, tolerating typos
+function fuzzy(q, text) {
+  const qw = norm(q).split(' ').filter(Boolean), tw = norm(text).split(' ').filter(Boolean);
+  if (!qw.length || !tw.length) return 0;
+  let sc = 0;
+  for (const w of qw) { let b = 0; for (const t of tw) { const d = t.startsWith(w) ? 0 : lev(w, t.slice(0, Math.max(w.length, 1) + 1)); b = Math.max(b, 1 - d / Math.max(w.length, 3)); } sc += Math.max(0, b); }
+  return sc / qw.length;
 }
-async function lookupBpm(track) {
-  const cache = store.get('bpm', {});
-  if (cache[track.id] !== undefined) return cache[track.id];
-  let bpm = 0;
-  const isrc = track.external_ids && track.external_ids.isrc;
-  if (isrc) { const d = await jsonp('https://api.deezer.com/track/isrc:' + encodeURIComponent(isrc)); if (d && d.bpm > 40) bpm = d.bpm; }
-  if (!bpm) {
-    const q = `artist:"${track.artists[0].name}" track:"${track.name}"`;
-    const s = await jsonp('https://api.deezer.com/search?limit=1&q=' + encodeURIComponent(q));
-    if (s && s.data && s.data[0]) { const d = await jsonp('https://api.deezer.com/track/' + s.data[0].id); if (d && d.bpm > 40) bpm = d.bpm; }
+
+const clipCache = store.get('clips', {});   // spotify id -> { url, at } or { none: true, at }
+let lastItunes = 0;
+async function itunesSearch(term) {
+  // Apple allows roughly 20 searches a minute; space them out
+  const wait = lastItunes + 1500 - Date.now();
+  if (wait > 0) await sleep(wait);
+  lastItunes = Date.now();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const r = await fetch('https://itunes.apple.com/search?entity=song&limit=10&term=' + encodeURIComponent(term));
+      if (r.ok) return (await r.json()).results || [];
+      if (r.status === 403 || r.status === 429) { await sleep(8000 * (attempt + 1)); continue; }
+      return [];
+    } catch { await sleep(3000); }
   }
-  cache[track.id] = bpm; store.set('bpm', cache);
-  return bpm;
+  return [];
+}
+async function findClip(tr) {
+  const c = clipCache[tr.id];
+  if (c && (c.url || Date.now() - c.at < 3 * 864e5)) return c.url || null;
+  const name = norm(tr.name), artist = tr.artists[0] ? tr.artists[0].name : '';
+  const results = await itunesSearch(name + ' ' + norm(artist));
+  let best = null, bs = 0;
+  for (const r of results) {
+    if (!r.previewUrl || !/^https:\/\//.test(r.previewUrl)) continue;
+    let s = 0.6 * fuzzy(name, r.trackName || '') + 0.4 * fuzzy(artist, r.artistName || '');
+    if (r.trackTimeMillis && tr.duration_ms) s -= Math.min(0.3, Math.abs(r.trackTimeMillis - tr.duration_ms) / 60000);
+    if (s > bs) { bs = s; best = r; }
+  }
+  clipCache[tr.id] = best && bs >= 0.72 ? { url: best.previewUrl, at: Date.now() } : { none: true, at: Date.now() };
+  store.set('clips', clipCache);
+  return clipCache[tr.id].url || null;
+}
+const hasClip = tr => !!(clipCache[tr.id] && clipCache[tr.id].url);
+
+// download + decode + analyze, remembered for this session
+const loaded = new Map();
+async function loadClip(tr) {
+  if (loaded.has(tr.id)) return loaded.get(tr.id);
+  const url = tr.clipBuffer ? null : await findClip(tr);
+  if (!url && !tr.clipBuffer) throw new Error('No audio clip found for this song');
+  const c = audioCtx();
+  let playBuf, anBuf;
+  if (tr.clipBuffer) { playBuf = tr.clipBuffer; anBuf = tr.clipBuffer; }
+  else {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('Could not download the clip (' + res.status + ')');
+    const bytes = await res.arrayBuffer();
+    [playBuf, anBuf] = await Promise.all([
+      new Promise((ok, no) => { const p = c.decodeAudioData(bytes.slice(0), ok, no); if (p && p.then) p.then(ok, no); }),
+      LLAnalysis.decode(bytes.slice(0)),
+    ]);
+  }
+  const an = LLAnalysis.analyze(anBuf);
+  const out = { buffer: playBuf, an };
+  loaded.set(tr.id, out);
+  const bpm = store.get('bpm', {}); bpm[tr.id] = Math.round(an.bpm); store.set('bpm', bpm);
+  return out;
 }
 
-/* ---------- 4. chart generator ----------
-   Beats are numbered from the beat the player locked onto (beat 0).
-   Rhythms come from a per-difficulty library, arranged in 4-bar sections whose
-   intensity rises and falls like verse / chorus / break, seeded by the track id
-   so the same song always gives the same level. */
+/* ---------- 4. beat-only charts (full-song and tap-along modes) ---------- */
 const RHYTHMS = {
-  easy: [
-    [[0, 2], [0], [0, 2, 3]],
-    [[0, 1, 2, 3], [0, 2, 3], [0, 1, 2]],
-    [[0, 1, 2, 3], [0, 1, 2, 3], [0, 1, 2, 2.5, 3]],
-  ],
-  normal: [
-    [[0, 2], [0, 1, 2, 3], [0, 2, 3]],
-    [[0, 1, 2, 3], [0, 1, 1.5, 2, 3], [0, 0.5, 1, 2, 3], [0, 1, 2, 2.5, 3]],
-    [[0, 0.5, 1, 1.5, 2, 3], [0, 0.5, 1, 2, 2.5, 3, 3.5], [0, 1, 1.5, 2, 2.5, 3], [0, 0.5, 1, 1.5, 2, 2.5, 3]],
-  ],
-  hard: [
-    [[0, 1, 2, 3], [0, 1, 1.5, 2, 3], [0, 0.5, 1, 2, 3]],
-    [[0, 0.5, 1, 1.5, 2, 3], [0, 0.5, 1, 2, 2.5, 3, 3.5], [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5], [0, 1, 1.5, 2, 2.5, 3, 3.5]],
-    [[0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5], [0, 0.25, 0.5, 1, 1.5, 2, 2.25, 2.5, 3, 3.5], [0, 0.5, 0.75, 1, 1.5, 2, 2.5, 2.75, 3, 3.5], [0, 0.5, 1, 1.25, 1.5, 2, 2.5, 3, 3.25, 3.5]],
-  ],
+  easy: [[[0, 2], [0], [0, 2, 3]], [[0, 1, 2, 3], [0, 2, 3], [0, 1, 2]], [[0, 1, 2, 3], [0, 1, 2, 3], [0, 1, 2, 2.5, 3]]],
+  normal: [[[0, 2], [0, 1, 2, 3], [0, 2, 3]], [[0, 1, 2, 3], [0, 1, 1.5, 2, 3], [0, 0.5, 1, 2, 3], [0, 1, 2, 2.5, 3]], [[0, 0.5, 1, 1.5, 2, 3], [0, 0.5, 1, 2, 2.5, 3, 3.5], [0, 1, 1.5, 2, 2.5, 3]]],
+  hard: [[[0, 1, 2, 3], [0, 1, 1.5, 2, 3], [0, 0.5, 1, 2, 3]], [[0, 0.5, 1, 1.5, 2, 3], [0, 0.5, 1, 2, 2.5, 3, 3.5], [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5]], [[0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5], [0, 0.25, 0.5, 1, 1.5, 2, 2.25, 2.5, 3, 3.5], [0, 0.5, 0.75, 1, 1.5, 2, 2.5, 2.75, 3, 3.5]]],
 };
-const CHORD_P = { easy: [0, 0, 0], normal: [0, 0.08, 0.22], hard: [0, 0.2, 0.35] };
-const HOLD_P = { easy: 0.3, normal: 0.4, hard: 0.4 };
-
-function genChart(seed, diff, startBeat, endBeat) {
+function genChart(seed, diff, startBeat, endBeat, lanes) {
   const r = rngFrom(hashStr(seed + '|' + diff));
-  const notes = [];
-  let lastLane = 1, lastBeat = -9, sec = 0;
-  const lanesBusy = {}; // lane -> beat until which a hold occupies it
+  const notes = []; let lastLane = 1, lastBeat = -9, sec = 0; const busy = {};
   for (let bar0 = startBeat; bar0 + 4 <= endBeat; bar0 += 16, sec++) {
-    // section intensity: intro low, every 4th section a "chorus", occasional break
-    let inten = sec === 0 ? 0 : (sec % 4 === 3 || sec % 4 === 0 && sec > 3) ? 2 : (r() < 0.15 ? 0 : 1);
-    const mode = pick(r, ['stairUp', 'stairDown', 'zigzag', 'random', 'random', 'pairs']);
+    const inten = sec === 0 ? 0 : (sec % 4 === 3 || (sec % 4 === 0 && sec > 3)) ? 2 : (r() < 0.15 ? 0 : 1);
     let step = 0;
-    for (let ph = 0; ph < 2; ph++) {              // two 2-bar phrases per section
+    for (let ph = 0; ph < 2; ph++) {
       const rhythm = pick(r, RHYTHMS[diff][inten]);
       for (let b = 0; b < 2; b++) {
         const barStart = bar0 + ph * 8 + b * 4;
         if (barStart + 4 > endBeat) break;
-        // second bar of a phrase repeats the first, with a varied ending
-        let beats = rhythm.slice();
-        if (b === 1 && r() < 0.5) beats = beats.filter(x => x < 3).concat(pick(r, [[3], [3, 3.5], [3, 3.25, 3.5, 3.75].filter(x => diff === 'hard' || x % 0.5 === 0)]));
-        const isLastBar = ph === 1 && b === 1;
-        let holdAt = -1;
-        if (isLastBar && r() < HOLD_P[diff]) { holdAt = 2; beats = beats.filter(x => x < 2).concat(2); }
+        let beats = rhythm.slice(), holdAt = -1;
+        if (ph === 1 && b === 1 && r() < 0.35) { holdAt = 2; beats = beats.filter(x => x < 2).concat(2); }
         for (const off of beats) {
           if (holdAt >= 0 && off > holdAt) continue;
           const beat = barStart + off;
-          let lane;
-          switch (mode) {
-            case 'stairUp': lane = step % LANES; break;
-            case 'stairDown': lane = LANES - 1 - (step % LANES); break;
-            case 'zigzag': lane = [0, 2, 1, 3, 2, 0, 3, 1][step % 8]; break;
-            case 'pairs': lane = [0, 3, 1, 2][Math.floor(step / 2) % 4]; break;
-            default: lane = Math.floor(r() * LANES);
-          }
-          step++;
-          // never the same lane twice in quick succession, never into a held lane
+          let lane = [0, 1, 2, 1, 0, 2, 1, 2][step++ % 8] % lanes;
+          if (r() < 0.3) lane = Math.floor(r() * lanes);
           let tries = 0;
-          while (((lane === lastLane && beat - lastBeat < 0.5) || (lanesBusy[lane] || -1) >= beat) && tries++ < 8) lane = (lane + 1 + Math.floor(r() * 3)) % LANES;
+          while (((lane === lastLane && beat - lastBeat < 0.5) || (busy[lane] || -1) >= beat) && tries++ < 6) lane = (lane + 1) % lanes;
           const len = off === holdAt ? 1.5 : 0;
-          notes.push({ beat, lane, len });
-          if (len) lanesBusy[lane] = beat + len;
-          // chords on strong beats
-          if ((off === 0 || off === 2) && r() < CHORD_P[diff][inten] && !len) {
-            let l2 = (lane + 1 + Math.floor(r() * 3)) % LANES;
-            if ((lanesBusy[l2] || -1) < beat) notes.push({ beat, lane: l2, len: 0 });
-          }
+          notes.push({ beat, lane, len }); if (len) busy[lane] = beat + len;
           lastLane = lane; lastBeat = beat;
         }
       }
     }
   }
-  return notes.filter(n => n.beat + n.len < endBeat).sort((a, b) => a.beat - b.beat);
+  return notes.filter(n => n.beat + n.len < endBeat);
 }
 
-/* ---------- 5. clocks ----------
-   A clock gives the song position in ms. The beat grid is phase + beat*period
-   in that same time base, so any constant playback delay is absorbed by the
-   tap-along lock, and small drift is absorbed by adaptive correction. */
+/* ---------- 5. clocks: song position in ms ---------- */
+let actx;
+function audioCtx() {
+  if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+  if (actx.state === 'suspended') actx.resume();
+  return actx;
+}
+function setAudioSession(type) { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch {} }
 
-// Spotify: playback happens in the Spotify app; we estimate position locally
-// and correct it from /me/player polls.
+// Clip: the game plays the analyzed audio itself, so time comes from the audio clock.
+class ClipClock {
+  constructor(buffer) { this.buffer = buffer; this.locked = true; this.ended = false; this.paused = false; }
+  outLat() { return ((actx.outputLatency || 0) + (actx.baseLatency || 0)) * 1000; }
+  now() { return this.paused ? this.pausedAt : (actx.currentTime - this.t0) * 1000 - this.outLat(); }
+  async start() {
+    setAudioSession('playback');
+    const c = audioCtx();
+    this.gain = c.createGain(); this.gain.connect(c.destination);
+    this.src = c.createBufferSource(); this.src.buffer = this.buffer; this.src.connect(this.gain);
+    this.t0 = c.currentTime + LEAD_IN / 1000;
+    this.src.start(this.t0);
+    this.src.onended = () => { this.ended = true; };
+    return true;
+  }
+  pause() { this.pausedAt = this.now(); this.paused = true; actx.suspend(); }
+  resume() { actx.resume(); this.paused = false; }
+  stop() {
+    if (!this.src) return;
+    try { const t = actx.currentTime; this.gain.gain.setValueAtTime(this.gain.gain.value, t); this.gain.gain.linearRampToValueAtTime(0, t + 0.4); this.src.stop(t + 0.45); } catch {}
+    this.src = null;
+    if (actx.state === 'suspended') actx.resume();
+  }
+  lock() {}
+}
+
+// Full song: playback happens in the Spotify app; position is estimated here
+// and corrected from /me/player polls.
 class SpotifyClock {
-  constructor(track) { this.track = track; this.anchor = 0; this.paused = true; this.pausedAt = 0; this.locked = false; this.bias = 0; this.pollOffset = 0; this.n = 0; this.stopped = false; this.ended = false; }
+  constructor(track) { this.track = track; this.anchor = 0; this.paused = true; this.pausedAt = 0; this.locked = false; this.bias = 0; this.n = 0; this.stopped = false; this.ended = false; }
   now() { return this.paused ? this.pausedAt : performance.now() - this.anchor; }
   async start() {
     const dev = await findDevice();
     if (!dev) return false;
-    this.device = dev.id;
     const r = await api('/me/player/play?device_id=' + encodeURIComponent(dev.id), { method: 'PUT', body: JSON.stringify({ uris: [this.track.uri], position_ms: 0 }) });
     if (!r.ok && r.status !== 202) {
-      const msg = r.status === 403 ? 'Spotify only lets apps control playback for Premium accounts.' : 'Spotify could not start the song (' + r.status + '). Open the Spotify app, play anything for a second, then try again.';
+      const msg = r.status === 403 ? 'Spotify only lets apps control playback for Premium accounts. Clip mode works without Premium.' : 'Spotify could not start the song (' + r.status + '). Open the Spotify app, play anything for a second, then try again.';
       await dialog('Could not start the song', msg, true); return false;
     }
-    this.anchor = performance.now() + 150; this.paused = false;   // first guess, polls refine it
+    this.anchor = performance.now() + 150; this.paused = false;
     this.loop();
     return true;
   }
-  async loop() {
-    while (!this.stopped) {
-      await this.poll();
-      await new Promise(r => setTimeout(r, this.n < 8 ? 900 : 2500));
-    }
-  }
+  async loop() { while (!this.stopped) { await this.poll(); await sleep(this.n < 8 ? 900 : 2500); } }
   async poll() {
-    const t0 = performance.now();
-    let s;
+    const t0 = performance.now(); let s;
     try { const r = await api('/me/player'); if (r.status !== 200) return; s = await r.json(); } catch { return; }
-    const t1 = performance.now(), mid = (t0 + t1) / 2;
+    const mid = (t0 + performance.now()) / 2;
     if (this.stopped) return;
     if (!s.item || s.item.id !== this.track.id) { if (this.n > 2) this.ended = true; return; }
     this.n++;
     if (!s.is_playing) { if (!this.paused) { this.pausedAt = s.progress_ms; this.paused = true; game && game.onExternalPause(); } return; }
     if (this.paused && game && game.state !== 'paused') { this.paused = false; this.anchor = mid - s.progress_ms + this.bias; }
-    const local = mid - this.anchor;
-    const off = s.progress_ms - local;
-    if (!this.locked) { this.anchor -= this.n < 3 ? off : off * 0.4; }   // converge before the lock
-    else if (Math.abs(off - this.bias) > 500) { this.anchor -= off - this.bias; }  // seek / resume / big jump
+    const off = s.progress_ms - (mid - this.anchor);
+    if (!this.locked) this.anchor -= this.n < 3 ? off : off * 0.4;
+    else if (Math.abs(off - this.bias) > 500) this.anchor -= off - this.bias;
   }
   lock() { this.locked = true; this.bias = 0; }
   async pause() { this.pausedAt = this.now(); this.paused = true; try { await api('/me/player/pause', { method: 'PUT' }); } catch {} }
-  async resume() {
-    try { await api('/me/player/play', { method: 'PUT' }); } catch {}
-    this.anchor = performance.now() - this.pausedAt + 150; this.paused = false;
-  }
+  async resume() { try { await api('/me/player/play', { method: 'PUT' }); } catch {} this.anchor = performance.now() - this.pausedAt + 150; this.paused = false; }
   async stop(pauseSpotify) { this.stopped = true; if (pauseSpotify) try { await api('/me/player/pause', { method: 'PUT' }); } catch {} }
 }
-
 async function findDevice() {
-  let j;
-  try { j = await apiJson('/me/player/devices'); } catch { j = null; }
+  let j; try { j = await apiJson('/me/player/devices'); } catch { j = null; }
   const ds = (j && j.devices) || [];
   const dev = ds.find(d => d.is_active) || ds.find(d => d.type === 'Smartphone') || ds[0];
   if (!dev) await dialog('Open Spotify first', 'Spotify needs to be open on this phone so the game can play your song there. Open the Spotify app, play any song for a second, then come back and tap the song again.', true);
   return dev;
 }
 
-// Tap-along mode: no Spotify API at all. You start the song in Spotify yourself;
-// the beat grid comes purely from your taps, timed on this device's clock.
+// Tap-along: you start the song in Spotify yourself; the beat grid comes from your taps.
 class ManualClock {
   constructor() { this.locked = false; this.ended = false; this.paused = false; this.pausedAt = 0; }
   now() { return this.paused ? this.pausedAt : performance.now() - this.anchor; }
@@ -279,37 +312,16 @@ function manualTrack(name) {
   return { id: 'manual:' + (n.toLowerCase() || Date.now()), manual: true, name: n || 'Your Spotify song', artists: [{ name: 'Tap-along mode' }], duration_ms: 6 * 60000, album: { images: [] } };
 }
 
-// Demo: a synthesized track with a known beat, so the game is playable
-// without Spotify and timing can be checked exactly.
-let actx;
-function audioCtx() {
-  if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
-  if (actx.state === 'suspended') actx.resume();
-  return actx;
+// Demo: a synthesized song rendered offline, then analyzed like any clip.
+const DEMO = { id: 'demo', name: 'Neon Drive', artists: [{ name: 'Liked Lanes demo' }], album: { images: [] }, duration_ms: 30000 };
+async function renderDemo() {
+  if (DEMO.clipBuffer) return;
+  const bpm = 122, bars = 15, sr = 44100, len = Math.ceil((bars * 4 * 60 / bpm + 1.5) * sr);
+  const oc = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, len, sr);
+  const out = oc.createGain(); out.gain.value = 0.55; out.connect(oc.destination);
+  scheduleDemoSong(oc, out, 0.05, bpm, bars);
+  DEMO.clipBuffer = await new Promise((ok, no) => { oc.oncomplete = e => ok(e.renderedBuffer); const p = oc.startRendering(); if (p && p.then) p.then(ok, no); });
 }
-function setAudioSession(type) { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch {} }
-
-const DEMO = { id: 'demo', name: 'Neon Drive (demo)', artists: [{ name: 'Liked Lanes' }], bpm: 122, bars: 48, album: { images: [] } };
-DEMO.duration_ms = Math.round(DEMO.bars * 4 * 60000 / DEMO.bpm) + 1500;
-
-class DemoClock {
-  constructor() { this.locked = true; this.ended = false; }
-  now() { const c = actx; const lat = (c.outputLatency || c.baseLatency || 0) * 1000; return this.paused ? this.pausedAt : (c.currentTime - this.t0) * 1000 - lat; }
-  async start() {
-    setAudioSession('playback');
-    const c = audioCtx();
-    this.master = c.createGain(); this.master.gain.value = 0.55; this.master.connect(c.destination);
-    this.t0 = c.currentTime + 0.3;
-    this.paused = false;
-    scheduleDemoSong(c, this.master, this.t0, DEMO.bpm, DEMO.bars);
-    return true;
-  }
-  pause() { this.pausedAt = this.now(); this.paused = true; actx.suspend(); }
-  resume() { actx.resume(); this.paused = false; }
-  stop() { if (this.master) { this.master.disconnect(); this.master = null; } if (actx.state === 'suspended') actx.resume(); }
-  lock() {}
-}
-
 function scheduleDemoSong(c, out, t0, bpm, bars) {
   const sp = 60 / bpm;
   const noise = c.createBuffer(1, c.sampleRate * 0.3, c.sampleRate);
@@ -318,21 +330,20 @@ function scheduleDemoSong(c, out, t0, bpm, bars) {
   const kick = t => { const o = c.createOscillator(), g = c.createGain(); o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.15); env(g, t, 0.003, 1, 0.25); o.connect(g).connect(out); o.start(t); o.stop(t + 0.3); };
   const hit = (t, hp, vol, d) => { const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = noise; f.type = 'highpass'; f.frequency.value = hp; env(g, t, 0.002, vol, d); s.connect(f).connect(g).connect(out); s.start(t); s.stop(t + d + 0.05); };
   const tone = (t, freq, type, vol, d) => { const o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.value = freq; env(g, t, 0.01, vol, d); o.connect(g).connect(out); o.start(t); o.stop(t + d + 0.05); };
-  const prog = [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62]]; // Am F C G
+  const prog = [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62]];
   const hz = m => 440 * Math.pow(2, (m - 69) / 12);
+  const lead = [0, 2, 4, 2, 0, 4, 7, 4];
   for (let bar = 0; bar < bars; bar++) {
-    const sec = Math.floor(bar / 8), chorus = sec % 2 === 1, intro = bar < 2;
-    const ch = prog[Math.floor(bar / 2) % 4];
+    const chorus = bar >= 8, ch = prog[Math.floor(bar / 2) % 4];
     for (let b = 0; b < 4; b++) {
       const t = t0 + (bar * 4 + b) * sp;
-      if (!intro || b === 0) kick(t);
-      if (!intro && (b === 1 || b === 3)) hit(t, 1200, 0.5, 0.18);
-      hit(t, 7000, 0.18, 0.04); hit(t + sp / 2, 7000, chorus ? 0.22 : 0.12, 0.04);
-      if (!intro) { tone(t, hz(ch[0] - 24), 'sawtooth', 0.18, sp * 0.45); tone(t + sp / 2, hz(ch[0] - 12), 'sawtooth', 0.12, sp * 0.3); }
-      if (chorus) tone(t + sp * 0.5, hz(ch[(b + bar) % 3] + 12), 'square', 0.05, sp * 0.4);
+      kick(t);
+      if (b === 1 || b === 3) hit(t, 1200, 0.5, 0.18);
+      hit(t + sp / 2, 7000, chorus ? 0.22 : 0.12, 0.04);
+      tone(t, hz(ch[0] - 24), 'sawtooth', 0.16, sp * 0.45);
+      if (chorus || bar % 2) tone(t + sp / 2, hz(ch[0] + 12 + lead[(bar * 4 + b) % 8]), 'square', 0.07, sp * (b === 3 ? 0.9 : 0.35));
     }
-    const tb = t0 + bar * 4 * sp;
-    if (bar % 2 === 0) ch.forEach(m => tone(tb, hz(m), 'triangle', 0.07, sp * 7.5));
+    ch.forEach(m => tone(t0 + bar * 4 * sp, hz(m), 'triangle', 0.06, sp * 3.8));
   }
 }
 
@@ -348,99 +359,116 @@ const settings = { offset: store.get('offset', 0), hitSounds: store.get('hitSoun
 function tick(freq) {
   if (!actx) return;
   const t = actx.currentTime, o = actx.createOscillator(), g = actx.createGain();
-  o.type = 'triangle'; o.frequency.value = freq; g.gain.setValueAtTime(0.15, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.08);
+  o.type = 'triangle'; o.frequency.value = freq; g.gain.setValueAtTime(0.12, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.08);
   o.connect(g).connect(actx.destination); o.start(t); o.stop(t + 0.1);
 }
 
 class Game {
-  constructor(track, diff) {
-    this.track = track; this.diff = diff; this.cfg = DIFF[diff];
-    this.isDemo = track.id === 'demo';
-    this.clock = this.isDemo ? new DemoClock() : track.manual ? new ManualClock() : new SpotifyClock(track);
+  // mode: 'clip' (analyzed audio, played here), 'full' (Spotify playback, beat-only), 'tap' (tap-along)
+  constructor(track, diff, mode) {
+    this.track = track; this.diff = diff; this.mode = mode; this.cfg = DIFF[diff];
+    this.lanes = this.cfg.lanes; this.colors = LANE_COLORS[this.lanes];
     this.notes = []; this.taps = []; this.state = 'loading';
     this.score = 0; this.combo = 0; this.maxCombo = 0; this.mult = 1;
     this.counts = { perfect: 0, great: 0, good: 0, miss: 0 };
-    this.held = new Map(); this.pressed = new Array(LANES).fill(0);
-    this.fx = []; this.judge = null; this.correction = 0;
-    this.sounds = this.isDemo || settings.hitSounds;
+    this.held = new Map(); this.pressed = new Array(this.lanes).fill(0); this.pressAt = new Array(this.lanes).fill(-1e9);
+    this.fx = []; this.rings = []; this.judge = null; this.correction = 0;
+    this.sounds = mode !== 'clip' && settings.hitSounds;
+    this.period = 0; this.phase = 0; this.energy = null;
   }
   async start() {
-    $('songTitle').textContent = this.track.name + ' · ' + this.track.artists.map(a => a.name).join(', ');
+    $('songTitle').textContent = this.track.name + ' · ' + artistsOf(this.track);
     showScreen('game'); resize();
-    if (this.isDemo) {
-      this.period = 60000 / DEMO.bpm; this.phase = 0;
-      const ok = await this.clock.start(); if (!ok) return quit();
-      this.buildChart(8); this.state = 'play';
-    } else {
-      if (this.sounds) { setAudioSession('ambient'); audioCtx(); }
-      $('countTitle').textContent = 'Starting your song…'; $('countHint').textContent = 'Finding the tempo.';
-      $('countin').classList.remove('hidden');
-      this.bpm = this.track.manual ? 0 : await lookupBpm(this.track);
-      const ok = await this.clock.start(); if (!ok) return quit();
-      if (this.track.manual) $('countTitle').textContent = 'Start your song in Spotify, then tap on the beat'; else
-      $('countTitle').textContent = 'Tap anywhere on the beat';
-      $('countHint').textContent = 'Once the beat kicks in, tap along 6 times. The notes lock to your rhythm.';
-      this.state = 'countin';
-    }
     this.raf = requestAnimationFrame(this.frame);
+    if (this.mode === 'clip') {
+      $('loading').classList.remove('hidden');
+      $('loadText').textContent = 'Listening to the song…';
+      try {
+        if (this.track.id === 'demo') await renderDemo();
+        const { buffer, an } = await loadClip(this.track);
+        if (this.state === 'done') return;
+        this.period = an.period; this.phase = an.phase; this.energy = an.energy; this.bpm = an.bpm;
+        this.notes = LLAnalysis.chart(an, this.diff, 1200).map(n => ({ ...n, state: 0 }));
+        this.total = this.notes.length;
+        this.duration = an.duration;
+        this.clock = new ClipClock(buffer);
+      } catch (e) {
+        $('loading').classList.add('hidden');
+        await dialog('Couldn\'t build this level', e.message + '. Try another song, or Full song mode.');
+        return quit();
+      }
+      $('loading').classList.add('hidden');
+      await this.clock.start();
+      this.state = 'play';
+      return;
+    }
+    // beat-only modes need the tap-along lock
+    this.clock = this.mode === 'tap' ? new ManualClock() : new SpotifyClock(this.track);
+    this.duration = this.track.duration_ms;
+    if (this.sounds) { setAudioSession('ambient'); audioCtx(); }
+    $('countTitle').textContent = this.mode === 'tap' ? 'Start your song in Spotify' : 'Starting your song…';
+    $('countHint').textContent = 'Then tap anywhere on the beat 6 times.';
+    $('countin').classList.remove('hidden');
+    const bpm = store.get('bpm', {})[this.track.id];
+    this.bpm = bpm || 0;
+    const ok = await this.clock.start(); if (!ok) return quit();
+    $('countTitle').textContent = 'Tap anywhere on the beat';
+    this.state = 'countin';
   }
-  t() { return this.clock.now() - settings.offset; }            // song time used for judging
-  beatTime(b) { return this.phase + this.correction + b * this.period; }
-  buildChart(startBeat) {
-    const endBeat = Math.floor((this.track.duration_ms - 2500 - this.phase) / this.period);
-    this.notes = genChart(this.track.id, this.diff, startBeat, endBeat).map(n => ({ ...n, state: 0 }));
-    this.total = this.notes.length;
-  }
-  // tap-along lock: fit period and phase to the player's taps
+  t() { return this.clock ? this.clock.now() - settings.offset : -LEAD_IN; }
+  noteTime(n) { return n.time + this.correction; }
+  // tap-along lock: fit tempo and phase to the player's taps
   countTap(t) {
     this.taps.push(t);
     $('ring').classList.remove('pulse'); void $('ring').offsetWidth; $('ring').classList.add('pulse');
     const taps = this.taps.slice(-8);
     if (taps.length < 2) return;
     const iv = taps.slice(1).map((x, i) => x - taps[i]);
-    // a long gap means they started over
     if (iv[iv.length - 1] > 1600) { this.taps = [t]; return; }
     const m = median(iv);
     $('countHint').textContent = `${taps.length}/6 taps · ${Math.round(60000 / m)} BPM`;
     if (taps.length < 6 || iv.some(x => Math.abs(x - m) > m * 0.15)) return;
     let period = m;
-    if (this.bpm) {   // prefer the catalogue tempo (or its double/half) when it agrees with the taps
+    if (this.bpm) {
       const cands = [1, 2, 0.5].map(k => 60000 / (this.bpm * k));
       const best = cands.reduce((a, b) => Math.abs(b - m) < Math.abs(a - m) ? b : a);
       if (Math.abs(best - m) < m * 0.08) period = best;
-    } else {          // least squares slope through the taps
-      const n = taps.length, xs = taps.map((_, i) => i), mx = (n - 1) / 2, my = taps.reduce((a, b) => a + b) / n;
-      period = xs.reduce((a, x, i) => a + (x - mx) * (taps[i] - my), 0) / xs.reduce((a, x) => a + (x - mx) ** 2, 0);
+    } else {
+      const n = taps.length, mx = (n - 1) / 2, my = taps.reduce((a, b) => a + b) / n;
+      period = taps.reduce((a, x, i) => a + (i - mx) * (x - my), 0) / taps.reduce((a, _, i) => a + (i - mx) ** 2, 0);
     }
     const t0 = taps[0];
     const phase = taps.reduce((a, x) => a + (x - t0 - Math.round((x - t0) / period) * period), 0) / taps.length + t0;
     this.period = period; this.phase = phase; this.correction = 0;
     const last = Math.round((taps[taps.length - 1] - phase) / period);
-    this.buildChart(last + Math.max(4, Math.ceil((this.cfg.approach + 500) / period)));
+    const startBeat = last + Math.max(4, Math.ceil((this.cfg.approach + 500) / period));
+    const endBeat = Math.floor((this.duration - 2500 - phase) / period);
+    this.notes = genChart(this.track.id, this.diff, startBeat, endBeat, this.lanes)
+      .map(n => ({ time: phase + n.beat * period, len: n.len * period, lane: n.lane, state: 0 }));
+    this.total = this.notes.length;
     this.clock.lock();
     this.state = 'play';
     $('countin').classList.add('hidden');
   }
   press(lane, id) {
-    this.pressed[lane] = 1;
+    this.pressed[lane] = 1; this.pressAt[lane] = performance.now();
     if (this.state === 'countin') { this.countTap(this.t()); return; }
     if (this.state !== 'play') return;
     const now = this.t();
     let best = null, bd = 1e9;
     for (const n of this.notes) {
       if (n.state || n.lane !== lane) continue;
-      const d = now - this.beatTime(n.beat);
+      const d = now - this.noteTime(n);
       if (d < -WIN.good) break;
       if (Math.abs(d) < bd) { bd = Math.abs(d); best = n; }
     }
-    if (!best || bd > WIN.good) return;     // stray taps don't cost anything
-    const err = now - this.beatTime(best.beat);
+    if (!best || bd > WIN.good) return;     // stray taps cost nothing
+    const err = now - this.noteTime(best);
     const j = bd <= WIN.perfect ? 'perfect' : bd <= WIN.great ? 'great' : 'good';
-    this.award(j, lane);
+    this.award(j, lane, j === 'perfect' ? '' : err < 0 ? 'early' : 'late');
     best.state = best.len ? 1 : 2;
     if (best.len) this.held.set(id, best);
-    // drift correction for Spotify playback: nudge the grid toward the player's timing
-    if (!this.isDemo) this.correction += Math.max(-8, Math.min(8, err * 0.1));
+    if (this.mode !== 'clip') this.correction += Math.max(-8, Math.min(8, err * 0.1));
     if (this.sounds) tick(j === 'perfect' ? 880 : 660);
   }
   release(id, lane) {
@@ -448,37 +476,34 @@ class Game {
     const n = this.held.get(id); if (!n) return;
     this.held.delete(id);
     if (n.state !== 1) return;
-    const end = this.beatTime(n.beat + n.len);
-    if (this.t() < end - WIN.great) { n.state = 2; this.breakCombo('hold broken'); }
+    if (this.t() < this.noteTime(n) + n.len - WIN.great) { n.state = 2; this.breakCombo('hold broken'); }
   }
-  award(j, lane) {
+  award(j, lane, sub) {
     this.counts[j]++; this.combo++; this.maxCombo = Math.max(this.maxCombo, this.combo);
     this.mult = Math.min(4, 1 + Math.floor(this.combo / 10));
     this.score += PTS[j] * this.mult;
-    this.judge = { text: j, at: performance.now(), lane };
-    for (let i = 0; i < (j === 'perfect' ? 14 : 8); i++) this.fx.push({ lane, x: (Math.random() - 0.5) * 2, y: -Math.random() * 2, vx: (Math.random() - 0.5) * 3, vy: -2 - Math.random() * 4, life: 1, c: COLORS[lane] });
+    this.judge = { text: j, sub, at: performance.now(), lane };
+    this.rings.push({ lane, at: performance.now(), j });
+    const n = j === 'perfect' ? 16 : 9;
+    for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, v = 2 + Math.random() * 5; this.fx.push({ lane, x: 0, y: 0, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 2, life: 1 }); }
   }
   breakCombo(text) { this.counts.miss++; this.combo = 0; this.mult = 1; this.judge = { text: text || 'miss', at: performance.now(), lane: -1 }; }
   onExternalPause() { if (this.state === 'play' || this.state === 'countin') this.pause(true); }
   async pause(external) {
-    if (this.state === 'paused' || this.state === 'done') return;
+    if (!['play', 'countin'].includes(this.state)) return;
     this.prevState = this.state; this.state = 'paused';
-    if (!external) await this.clock.pause();
+    if (!external && this.clock) await this.clock.pause();
     $('pauseMenu').classList.remove('hidden');
   }
-  async resume() {
-    $('pauseMenu').classList.add('hidden');
-    await this.clock.resume();
-    this.state = this.prevState;
-  }
+  async resume() { $('pauseMenu').classList.add('hidden'); if (this.clock) await this.clock.resume(); this.state = this.prevState; }
   async finish() {
     if (this.state === 'done') return;
     this.state = 'done';
     cancelAnimationFrame(this.raf);
-    await this.clock.stop(true);
+    if (this.clock) await this.clock.stop(true);
     showResults(this);
   }
-  destroy(pauseSpotify = true) { this.state = 'done'; cancelAnimationFrame(this.raf); this.clock.stop(pauseSpotify); }
+  destroy(pauseSpotify = true) { this.state = 'done'; cancelAnimationFrame(this.raf); if (this.clock) this.clock.stop(pauseSpotify); $('loading').classList.add('hidden'); }
 
   frame = () => {
     if (this.state === 'done') return;
@@ -486,164 +511,194 @@ class Game {
     const now = this.t();
     if (this.state === 'play') {
       for (const n of this.notes) {
-        const tt = this.beatTime(n.beat);
+        const tt = this.noteTime(n);
         if (tt - now > WIN.good) break;
         if (n.state === 0 && now - tt > WIN.good) { n.state = 2; this.breakCombo(); }
-        if (n.state === 1 && now >= this.beatTime(n.beat + n.len)) { n.state = 2; this.score += 100 * this.mult; this.combo++; this.maxCombo = Math.max(this.maxCombo, this.combo); }
+        if (n.state === 1 && now >= tt + n.len) { n.state = 2; this.score += 100 * this.mult; this.combo++; this.maxCombo = Math.max(this.maxCombo, this.combo); this.rings.push({ lane: n.lane, at: performance.now(), j: 'perfect' }); }
       }
-      const lastNote = this.notes[this.notes.length - 1];
-      if ((lastNote && now > this.beatTime(lastNote.beat + lastNote.len) + 1500) || now > this.track.duration_ms - 500 || this.clock.ended) this.finish();
+      const last = this.notes[this.notes.length - 1];
+      if ((last && now > this.noteTime(last) + last.len + 1800) || (this.duration && now > this.duration - 300) || (this.clock && this.clock.ended)) this.finish();
     }
-    $('progress').firstChild.style.width = Math.min(100, 100 * this.clock.now() / this.track.duration_ms) + '%';
+    $('progress').firstChild.style.width = this.duration ? Math.max(0, Math.min(100, 100 * now / this.duration)) + '%' : '0';
     $('score').textContent = this.score.toLocaleString();
     draw(this, now);
   };
 }
 
-/* rendering: a perspective highway, gems falling toward the hit line */
-function geom() {
-  const hitY = H - Math.max(120, H * 0.16), horizon = H * 0.08;
-  const half = Math.min(W * 0.48, 260);
-  return { hitY, horizon, half, cx: W / 2 };
+/* ---------- 7. rendering ----------
+   Straight lanes for thumbs: glowing orbs drop toward big tap pads at the
+   bottom. The pads breathe with the beat and the whole field brightens with
+   the music's loudness. */
+function geom(gm) {
+  const lanes = gm.lanes, laneW = Math.min(W / lanes, 150), left = (W - laneW * lanes) / 2;
+  const hitY = H - Math.max(110, Math.min(170, H * 0.17)), topY = H * 0.1;
+  return { lanes, laneW, left, hitY, topY, padR: Math.min(laneW * 0.36, 56) };
 }
-// p = 1 at the hit line, 0 at spawn. Returns screen y and scale.
-function proj(g, p) { const s = 1 / (1 + (1 - p) * 3); return { y: g.horizon + (g.hitY - g.horizon) * (s - 0.25) / 0.75, s }; }
-function laneX(g, lane, s) { return g.cx + ((lane + 0.5) / LANES - 0.5) * 2 * g.half * s; }
+const laneCx = (g, l) => g.left + g.laneW * (l + 0.5);
+const yAt = (g, dt, A) => g.hitY - (dt / A) * (g.hitY - g.topY);   // dt = ms until the note is due
 
 function draw(gm, now) {
-  const g = geom();
+  const g = geom(gm), A = gm.cfg.approach, C = gm.colors;
   ctx.clearRect(0, 0, W, H);
-  // highway
-  const top = proj(g, 0), bot = proj(g, 1.15);
-  ctx.beginPath();
-  ctx.moveTo(g.cx - g.half * top.s, top.y); ctx.lineTo(g.cx + g.half * top.s, top.y);
-  ctx.lineTo(g.cx + g.half * bot.s, bot.y); ctx.lineTo(g.cx - g.half * bot.s, bot.y); ctx.closePath();
-  const hg = ctx.createLinearGradient(0, top.y, 0, g.hitY);
-  hg.addColorStop(0, 'rgba(20,10,50,0.2)'); hg.addColorStop(1, 'rgba(20,10,50,0.75)');
-  ctx.fillStyle = hg; ctx.fill();
-  // lane dividers
-  ctx.lineWidth = 1;
-  for (let i = 0; i <= LANES; i++) {
-    const f = i / LANES - 0.5;
-    ctx.strokeStyle = i === 0 || i === LANES ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.12)';
-    ctx.beginPath(); ctx.moveTo(g.cx + f * 2 * g.half * top.s, top.y); ctx.lineTo(g.cx + f * 2 * g.half * bot.s, bot.y); ctx.stroke();
+  // beat + loudness
+  let beatPulse = 0, energy = 0.5;
+  if (gm.period) { const ph = ((now - gm.phase) % gm.period + gm.period) % gm.period / gm.period; beatPulse = Math.pow(1 - ph, 3); }
+  if (gm.energy && now > 0) energy = gm.energy[Math.min(gm.energy.length - 1, Math.floor(now / 1000 * 30))] || 0;
+  // backdrop glow from the bottom, brighter when the song is loud
+  const glow = ctx.createRadialGradient(W / 2, g.hitY, 10, W / 2, g.hitY, H * 0.9);
+  glow.addColorStop(0, `rgba(255,61,127,${0.10 + 0.22 * energy + 0.08 * beatPulse})`);
+  glow.addColorStop(0.5, `rgba(80,40,200,${0.08 + 0.1 * energy})`);
+  glow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H);
+  // lanes: soft glass columns
+  for (let l = 0; l < g.lanes; l++) {
+    const x = g.left + g.laneW * l;
+    const lg = ctx.createLinearGradient(0, g.topY, 0, H);
+    const held = gm.pressed[l];
+    lg.addColorStop(0, 'rgba(255,255,255,0)');
+    lg.addColorStop(0.75, held ? C[l] + '40' : 'rgba(255,255,255,0.045)');
+    lg.addColorStop(1, held ? C[l] + '22' : 'rgba(255,255,255,0.02)');
+    ctx.fillStyle = lg; ctx.fillRect(x + 3, g.topY - 40, g.laneW - 6, H);
   }
-  const A = gm.cfg.approach;
-  // beat lines scrolling with the music
-  if (gm.period) {
-    const b0 = Math.ceil((now - gm.phase - gm.correction) / gm.period), b1 = Math.floor((now + A - gm.phase - gm.correction) / gm.period);
+  // beat lines sweeping down
+  if (gm.period && gm.state !== 'countin') {
+    const b0 = Math.ceil((now - gm.phase) / gm.period), b1 = Math.floor((now + A - gm.phase) / gm.period);
     for (let b = b0; b <= b1; b++) {
-      const p = 1 - (gm.beatTime(b) - now) / A; const q = proj(g, p);
-      ctx.strokeStyle = b % 4 === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.07)';
-      ctx.beginPath(); ctx.moveTo(g.cx - g.half * q.s, q.y); ctx.lineTo(g.cx + g.half * q.s, q.y); ctx.stroke();
+      const y = yAt(g, gm.phase + b * gm.period - now, A);
+      ctx.fillStyle = `rgba(255,255,255,${b % 4 === 0 ? 0.12 : 0.04})`;
+      ctx.fillRect(g.left + 6, y, g.laneW * g.lanes - 12, b % 4 === 0 ? 2 : 1);
     }
   }
-  // lane press glow + receptors
-  for (let l = 0; l < LANES; l++) {
-    const x = laneX(g, l, 1), w = g.half * 2 / LANES;
-    if (gm.pressed[l]) {
-      const gr = ctx.createLinearGradient(0, g.hitY - 220, 0, g.hitY);
-      gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, COLORS[l] + '55');
-      ctx.fillStyle = gr; ctx.fillRect(x - w / 2, g.hitY - 220, w, 220);
-    }
-    ctx.lineWidth = 3; ctx.strokeStyle = COLORS[l];
-    ctx.globalAlpha = gm.pressed[l] ? 1 : 0.55;
-    ctx.beginPath(); ctx.arc(x, g.hitY, w * 0.32, 0, Math.PI * 2); ctx.stroke();
-    ctx.globalAlpha = 1;
+  // hit line
+  ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.fillRect(g.left, g.hitY - 1, g.laneW * g.lanes, 2);
+  // tap pads
+  for (let l = 0; l < g.lanes; l++) {
+    const x = laneCx(g, l), held = gm.pressed[l], r = g.padR * (1 + 0.06 * beatPulse);
+    const since = performance.now() - gm.pressAt[l];
+    ctx.save();
+    ctx.shadowColor = C[l]; ctx.shadowBlur = held ? 34 : 14 + 10 * beatPulse;
+    ctx.lineWidth = held ? 6 : 4; ctx.strokeStyle = C[l];
+    ctx.beginPath(); ctx.arc(x, g.hitY, r, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = held ? C[l] + '55' : 'rgba(255,255,255,0.05)';
+    ctx.beginPath(); ctx.arc(x, g.hitY, r - 6, 0, Math.PI * 2); ctx.fill();
+    if (since < 140) { ctx.fillStyle = `rgba(255,255,255,${0.25 * (1 - since / 140)})`; ctx.beginPath(); ctx.arc(x, g.hitY, r * 0.9, 0, Math.PI * 2); ctx.fill(); }
   }
-  // notes (draw far ones first)
+  // notes
   const vis = [];
   for (const n of gm.notes) {
-    const tt = gm.beatTime(n.beat);
-    if (tt - now > A) break;
-    const tEnd = gm.beatTime(n.beat + n.len);
+    const tt = gm.noteTime(n);
+    if (tt - now > A + 100) break;
     if (n.state === 2) continue;
-    if (tEnd < now - 200) continue;
+    if (tt + n.len < now - 200) continue;
     vis.push(n);
   }
   for (let i = vis.length - 1; i >= 0; i--) {
-    const n = vis[i], tt = gm.beatTime(n.beat), w = g.half * 2 / LANES;
-    if (n.len) {   // hold tail
-      const pa = Math.min(1, 1 - (tt - now) / A), pb = Math.max(0, 1 - (gm.beatTime(n.beat + n.len) - now) / A);
-      const a = proj(g, n.state === 1 ? 1 : pa), b = proj(g, pb);
-      ctx.fillStyle = COLORS[n.lane] + (n.state === 1 ? 'cc' : '77');
-      const xa = laneX(g, n.lane, a.s), xb = laneX(g, n.lane, b.s);
-      ctx.beginPath(); ctx.moveTo(xa - w * 0.14 * a.s, a.y); ctx.lineTo(xa + w * 0.14 * a.s, a.y); ctx.lineTo(xb + w * 0.14 * b.s, b.y); ctx.lineTo(xb - w * 0.14 * b.s, b.y); ctx.fill();
+    const n = vis[i], tt = gm.noteTime(n), x = laneCx(g, n.lane), c = C[n.lane];
+    const r = g.padR * 0.78;
+    if (n.len) {   // hold: a glowing tube to its end
+      const y1 = n.state === 1 ? g.hitY : Math.min(g.hitY + 60, yAt(g, tt - now, A));
+      const y2 = Math.max(g.topY - 40, yAt(g, tt + n.len - now, A));
+      ctx.save(); ctx.shadowColor = c; ctx.shadowBlur = n.state === 1 ? 26 : 12;
+      ctx.fillStyle = c + (n.state === 1 ? 'dd' : '88');
+      rrect(x - r * 0.42, y2, r * 0.84, Math.max(0, y1 - y2), r * 0.42); ctx.fill(); ctx.restore();
+      ctx.fillStyle = 'rgba(255,255,255,0.35)'; rrect(x - r * 0.14, y2 + 6, r * 0.28, Math.max(0, y1 - y2 - 12), r * 0.14); ctx.fill();
       if (n.state === 1) continue;
     }
-    const p = 1 - (tt - now) / A; const q = proj(g, p);
-    const x = laneX(g, n.lane, q.s), rw = w * 0.4 * q.s, rh = w * 0.17 * q.s;
-    ctx.shadowColor = COLORS[n.lane]; ctx.shadowBlur = 16 * q.s;
-    ctx.fillStyle = COLORS[n.lane];
-    rrect(x - rw, q.y - rh, rw * 2, rh * 2, rh); ctx.fill();
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = 'rgba(255,255,255,0.55)'; rrect(x - rw * 0.7, q.y - rh * 0.55, rw * 1.4, rh * 0.5, rh * 0.25); ctx.fill();
+    const y = yAt(g, tt - now, A);
+    if (y > H + r) continue;
+    ctx.save();
+    ctx.shadowColor = c; ctx.shadowBlur = 22;
+    const og = ctx.createRadialGradient(x - r * 0.3, y - r * 0.35, r * 0.1, x, y, r);
+    og.addColorStop(0, '#ffffff'); og.addColorStop(0.35, c); og.addColorStop(1, c + 'aa');
+    ctx.fillStyle = og; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.beginPath(); ctx.arc(x, y, r * 0.62, 0, Math.PI * 2); ctx.stroke();
   }
-  // particles
+  // hit rings + sparks
+  const pn = performance.now();
+  gm.rings = gm.rings.filter(rg => pn - rg.at < 380);
+  for (const rg of gm.rings) {
+    const k = (pn - rg.at) / 380, x = laneCx(g, rg.lane);
+    ctx.globalAlpha = 1 - k; ctx.lineWidth = 4 * (1 - k) + 1; ctx.strokeStyle = rg.j === 'perfect' ? '#ffffff' : C[rg.lane];
+    ctx.beginPath(); ctx.arc(x, g.hitY, g.padR * (1 + k * 1.1), 0, Math.PI * 2); ctx.stroke();
+  }
   for (const f of gm.fx) {
-    f.x += f.vx * 0.016 * 4; f.y += f.vy; f.vy += 0.25; f.life -= 0.03;
-    ctx.globalAlpha = Math.max(0, f.life); ctx.fillStyle = f.c;
-    ctx.fillRect(laneX(g, f.lane, 1) + f.x * 20, g.hitY + f.y, 4, 4);
+    f.x += f.vx; f.y += f.vy; f.vy += 0.22; f.life -= 0.035;
+    ctx.globalAlpha = Math.max(0, f.life); ctx.fillStyle = C[f.lane] || '#fff';
+    ctx.beginPath(); ctx.arc(laneCx(g, f.lane) + f.x, g.hitY + f.y, 2.5, 0, Math.PI * 2); ctx.fill();
   }
   ctx.globalAlpha = 1;
   gm.fx = gm.fx.filter(f => f.life > 0);
-  // judgment + combo
-  const jd = gm.judge, age = jd ? performance.now() - jd.at : 9e9;
-  if (age < 500) {
-    const k = 1 + Math.max(0, 0.25 - age / 1000);
-    ctx.globalAlpha = 1 - age / 500;
-    ctx.font = `700 ${Math.round(30 * k)}px "Chakra Petch", sans-serif`; ctx.textAlign = 'center';
-    ctx.fillStyle = { perfect: '#ffe14d', great: '#20d5ff', good: '#b9f', miss: '#ff5060' }[jd.text] || '#ff5060';
-    ctx.fillText(jd.text.toUpperCase(), W / 2, H * 0.42);
+  // judgment
+  const jd = gm.judge, age = jd ? pn - jd.at : 9e9;
+  ctx.textAlign = 'center';
+  if (age < 550) {
+    const k = 1 + Math.max(0, 0.2 - age / 1000);
+    ctx.globalAlpha = 1 - age / 550;
+    ctx.font = `700 ${Math.round(30 * k)}px "Chakra Petch", sans-serif`;
+    ctx.fillStyle = { perfect: '#fff27a', great: '#2ee6ff', good: '#c9a8ff', miss: '#ff5a6e' }[jd.text] || '#ff5a6e';
+    const jy = g.hitY - g.padR - 70;
+    ctx.fillText(jd.text.toUpperCase(), W / 2, jy);
+    if (jd.sub) { ctx.font = '600 14px Inter, sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.fillText(jd.sub, W / 2, jy + 22); }
     ctx.globalAlpha = 1;
   }
   if (gm.combo >= 5) {
-    ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,0.9)';
-    ctx.font = '700 44px "Chakra Petch", sans-serif'; ctx.fillText(gm.combo, W / 2, H * 0.34);
-    ctx.font = '600 13px Inter, sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.6)';
-    ctx.fillText(`combo · ×${gm.mult}`, W / 2, H * 0.34 + 20);
+    ctx.fillStyle = 'rgba(255,255,255,0.16)'; ctx.font = `700 ${Math.round(Math.min(110, W * 0.26))}px "Chakra Petch", sans-serif`;
+    ctx.fillText(gm.combo, W / 2, H * 0.42);
+    ctx.font = '700 16px "Chakra Petch", sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.fillText(`COMBO  ×${gm.mult}`, W / 2, H * 0.42 + 26);
+  }
+  // countdown before a clip starts
+  if (gm.mode === 'clip' && gm.state === 'play' && now < 0) {
+    const s = Math.ceil(-now / (LEAD_IN / 3));
+    const f = (-now % (LEAD_IN / 3)) / (LEAD_IN / 3);
+    ctx.globalAlpha = Math.min(1, f * 2); ctx.fillStyle = '#fff';
+    ctx.font = `700 ${Math.round(90 + 30 * f)}px "Chakra Petch", sans-serif`;
+    ctx.fillText(s > 3 ? 3 : s, W / 2, H * 0.4);
+    ctx.globalAlpha = 1;
   }
 }
-function rrect(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+function rrect(x, y, w, h, r) { r = Math.min(r, w / 2, h / 2); ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
 
-// input: each touch picks the lane under it (anywhere on screen, by column)
+// input: each touch picks the lane under it
 const touchLane = new Map();
 function laneAt(clientX) {
-  const g = geom(), x = clientX - cv.getBoundingClientRect().left;
-  const f = (x - (g.cx - g.half)) / (2 * g.half);
-  return Math.max(0, Math.min(LANES - 1, Math.floor(f * LANES)));
+  const g = geom(game), x = clientX - cv.getBoundingClientRect().left;
+  return Math.max(0, Math.min(g.lanes - 1, Math.floor((x - g.left) / g.laneW)));
 }
-cv.addEventListener('pointerdown', e => {
-  e.preventDefault(); if (!game) return;
-  const l = laneAt(e.clientX); touchLane.set(e.pointerId, l); game.press(l, e.pointerId);
-});
+cv.addEventListener('pointerdown', e => { e.preventDefault(); if (!game) return; const l = laneAt(e.clientX); touchLane.set(e.pointerId, l); game.press(l, e.pointerId); });
 const up = e => { if (!game) return; const l = touchLane.get(e.pointerId); if (l == null) return; touchLane.delete(e.pointerId); game.release(e.pointerId, l); };
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
-// keyboard for desktop testing: D F J K
-const KEYS = { d: 0, f: 1, j: 2, k: 3 };
-addEventListener('keydown', e => { if (!game || e.repeat || !(e.key in KEYS)) return; game.press(KEYS[e.key], 'k' + e.key); });
-addEventListener('keyup', e => { if (!game || !(e.key in KEYS)) return; game.release('k' + e.key, KEYS[e.key]); });
-document.addEventListener('visibilitychange', () => { if (document.hidden && game && game.state === 'play' && game.isDemo) game.pause(); });
+const KEYS = { 3: { f: 0, j: 1, k: 2 }, 4: { d: 0, f: 1, j: 2, k: 3 } };   // desktop testing
+addEventListener('keydown', e => { if (!game || e.repeat) return; const l = KEYS[game.lanes][e.key]; if (l != null) game.press(l, 'k' + e.key); });
+addEventListener('keyup', e => { if (!game) return; const l = KEYS[game.lanes][e.key]; if (l != null) game.release('k' + e.key, l); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && game && game.mode === 'clip' && game.state === 'play') game.pause(); });
 
-/* ---------- 7. screens ---------- */
+/* ---------- 8. screens ---------- */
 const SCREENS = ['setup', 'library', 'game', 'results'];
 function showScreen(id) { SCREENS.forEach(s => $(s).classList.toggle('hidden', s !== id)); }
 function setBg(url) { $('bg').style.backgroundImage = url && /^https:\/\/i\.scdn\.co\//.test(url) ? `url("${url}")` : ''; }
 
 let diff = store.get('diff', 'normal');
-let tracks = [], nextUrl = null, lastPlayed = null;
+let playMode = store.get('playMode', 'clip');
 let groupBy = store.get('groupBy', 'recent');
-const meta = { genre: store.get('genres', {}), bpm: store.get('bpm', {}) };   // artistId -> genre, trackId -> bpm
+let tracks = [], likesOffset = 0, likesTotal = Infinity, lastPlayed = null, lastMode = 'clip';
+const WANT = 20;
+const meta = { genre: store.get('genres', {}) };
 
-// broad genre buckets from Spotify's artist genre tags
 const BUCKETS = [['Hip-hop & rap', /hip hop|rap|trap|drill|grime/], ['R&B & soul', /r&b|soul|funk/], ['Electronic & dance', /edm|house|techno|electro|dubstep|trance|drum and bass|dnb|bass music|big room/],
   ['Latin', /latin|reggaeton|urbano|salsa|bachata|corrido/], ['Country', /country|americana/], ['Metal & hard rock', /metal|hardcore|punk/], ['Rock', /rock|grunge|emo/],
   ['Indie & alternative', /indie|alternative|alt /], ['Pop', /pop/], ['Jazz & blues', /jazz|blues/]];
 function bucket(genres) { const g = (genres || []).join(' | '); if (!g) return null; for (const [name, re] of BUCKETS) if (re.test(g)) return name; return 'Other'; }
 function genreOf(tr) { const a = tr.artists[0]; return (a && meta.genre[a.id]) || 'Genre unknown'; }
-function tempoOf(tr) { const b = meta.bpm[tr.id]; if (b === undefined) return 'Finding tempo…'; if (!b) return 'Tempo set by your taps'; return b < 95 ? 'Chill (under 95 BPM)' : b < 125 ? 'Groove (95–125 BPM)' : b < 150 ? 'Fast (125–150 BPM)' : 'Frantic (150+ BPM)'; }
+function tempoOf(tr) { const b = store.get('bpm', {})[tr.id]; if (!b) return 'Tempo found when you play'; return b < 95 ? 'Chill (under 95 BPM)' : b < 125 ? 'Groove (95–125 BPM)' : b < 150 ? 'Fast (125–150 BPM)' : 'Frantic (150+ BPM)'; }
 
-function renderDiff() { document.querySelectorAll('#groupSeg button').forEach(b => { b.classList.toggle('on', b.dataset.g === groupBy); b.setAttribute('aria-checked', b.dataset.g === groupBy); }); }
+function renderSegs() {
+  document.querySelectorAll('#groupSeg button').forEach(b => { b.classList.toggle('on', b.dataset.g === groupBy); b.setAttribute('aria-checked', b.dataset.g === groupBy); });
+  document.querySelectorAll('#modeSeg button').forEach(b => { b.classList.toggle('on', b.dataset.m === playMode); b.setAttribute('aria-checked', b.dataset.m === playMode); });
+  $('modeNote').textContent = playMode === 'clip' ? 'Notes are built from the real audio of a 30-second clip, played right here.' : 'Plays the whole song in your Spotify app (Premium). Notes follow the beat only.';
+}
 
 function trackRow(tr, best) {
   const li = document.createElement('li');
@@ -653,12 +708,12 @@ function trackRow(tr, best) {
   const t = document.createElement('div'); t.className = 't';
   const n = document.createElement('div'); n.className = 'n'; n.textContent = tr.name;
   const a = document.createElement('div'); a.className = 'a';
-  const bpm = meta.bpm[tr.id];
-  a.textContent = tr.artists.map(x => x.name).join(', ') + (bpm ? ' · ' + Math.round(bpm) + ' BPM' : '');
+  const bpm = store.get('bpm', {})[tr.id];
+  a.textContent = artistsOf(tr) + (bpm ? ' · ' + bpm + ' BPM' : '');
   const pills = document.createElement('div'); pills.className = 'pills';
   for (const d of ['easy', 'normal', 'hard']) {
     const b = document.createElement('button'); b.className = 'pill ' + d;
-    const g = (best[tr.id + '|' + d] || {}).grade;
+    const g = (best[tr.id + '|' + d + '|' + playMode] || {}).grade;
     b.textContent = DIFF[d].label + (g ? ' · ' + g : '');
     b.setAttribute('aria-label', `Play ${tr.name} on ${DIFF[d].label}` + (g ? `, best ${g}` : ''));
     b.addEventListener('click', e => { e.stopPropagation(); play(tr, d); });
@@ -666,7 +721,6 @@ function trackRow(tr, best) {
   }
   t.append(n, a, pills);
   li.append(img, t);
-  li.addEventListener('click', () => play(tr, diff));
   return li;
 }
 function renderList(ul, list, groupFn) {
@@ -686,9 +740,8 @@ function renderTracks() {
   if (searchResults.length) renderList($('searchList'), searchResults, null);
 }
 
-// genre + tempo info for the loaded likes, fetched in the background and cached
 let metaBusy = false;
-async function fillMeta() {
+async function fillGenres() {
   if (metaBusy) return; metaBusy = true;
   try {
     for (const tr of tracks) {
@@ -699,37 +752,47 @@ async function fillMeta() {
         if (groupBy === 'genre') renderTracks();
       }
     }
-    for (const tr of tracks) {
-      if (meta.bpm[tr.id] === undefined) { await lookupBpm(tr); meta.bpm = store.get('bpm', {}); renderTracks(); }
-    }
   } finally { metaBusy = false; }
 }
 
+// Walk through your likes, newest first, keeping songs that have a playable clip, until there are 20 more.
+let loadingLikes = false;
 async function loadLikes(more) {
-  $('libStatus').textContent = 'Loading your likes…';
+  if (loadingLikes) return; loadingLikes = true;
+  if (!more) { tracks = []; likesOffset = 0; likesTotal = Infinity; }
+  const goal = tracks.length + WANT;
+  $('moreBtn').classList.add('hidden');
+  let skipped = 0;
   try {
-    const j = await apiJson(more && nextUrl ? nextUrl.replace('https://api.spotify.com/v1', '') : '/me/tracks?limit=20');
-    tracks = (more ? tracks : []).concat(j.items.map(i => i.track).filter(t => t && t.id && !t.is_local));
-    nextUrl = j.next;
-    $('libStatus').textContent = tracks.length ? `Your ${tracks.length} most recent likes. Pick Easy, Normal or Hard on any song.` : 'No liked songs yet. Like a few on Spotify, search above, or play the demo.';
-    $('moreBtn').classList.toggle('hidden', !nextUrl);
+    while (tracks.length < goal && likesOffset < likesTotal && likesOffset < 1000) {
+      $('libStatus').textContent = `Finding songs with playable audio… ${tracks.length}/${goal}`;
+      const j = await apiJson(`/me/tracks?limit=50&offset=${likesOffset}`);
+      likesTotal = j.total; likesOffset += j.items.length;
+      if (!j.items.length) break;
+      for (const it of j.items) {
+        const tr = it.track;
+        if (!tr || !tr.id || tr.is_local) continue;
+        if (tracks.length >= goal) break;
+        if (playMode === 'full' || await findClip(tr)) {
+          tracks.push(tr); renderTracks();
+          $('libStatus').textContent = `Finding songs with playable audio… ${tracks.length}/${goal}`;
+        } else skipped++;
+      }
+      if (j.items.length < 50) break;
+      likesOffset = Math.min(likesOffset, likesTotal);
+    }
+    $('libStatus').textContent = tracks.length
+      ? `Your ${tracks.length} most recent likes with playable audio${skipped ? ` (${skipped} skipped: no clip found)` : ''}.`
+      : 'No liked songs with clips found. Try search, or Full song mode.';
+    $('moreBtn').classList.toggle('hidden', likesOffset >= likesTotal);
     renderTracks();
-    fillMeta();
-  } catch (e) { $('libStatus').textContent = 'Could not load your likes: ' + e.message; }
+    fillGenres();
+  } catch (e) { $('libStatus').textContent = 'Could not load your likes: ' + e.message; $('moreBtn').classList.remove('hidden'); }
+  finally { loadingLikes = false; }
 }
 
 // rough search: your likes first (fuzzy), then Spotify's catalogue
 let searchResults = [], searchSeq = 0, searchTimer = null;
-const norm = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\(.*?\)|\[.*?\]|feat\..*$/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
-function lev(a, b) { const m = a.length, n = b.length; if (!m || !n) return m || n; let prev = Array.from({ length: n + 1 }, (_, i) => i); for (let i = 1; i <= m; i++) { const cur = [i]; for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; } return prev[n]; }
-// 0..1, how well query q matches text: whole-word typo-tolerant matching
-function fuzzy(q, text) {
-  const qw = norm(q).split(' ').filter(Boolean), tw = norm(text).split(' ').filter(Boolean);
-  if (!qw.length || !tw.length) return 0;
-  let sc = 0;
-  for (const w of qw) { let b = 0; for (const t of tw) { const d = t.startsWith(w) ? 0 : lev(w, t.slice(0, Math.max(w.length, 1) + 1)); b = Math.max(b, 1 - d / Math.max(w.length, 3)); } sc += Math.max(0, b); }
-  return sc / qw.length;
-}
 const label = tr => tr.name + ' ' + tr.artists.map(a => a.name).join(' ');
 async function runSearch(q) {
   const seq = ++searchSeq;
@@ -741,7 +804,7 @@ async function runSearch(q) {
   try {
     const j = await apiJson('/search?type=track&limit=10&q=' + encodeURIComponent(q));
     remote = (j && j.tracks && j.tracks.items || []).filter(t => t && t.id);
-    if (!remote.length) {   // loosen: drop the last word, then try each long word alone
+    if (!remote.length) {
       const words = norm(q).split(' ');
       for (const alt of [words.slice(0, -1).join(' '), ...words.filter(w => w.length > 3)]) {
         if (!alt) continue;
@@ -752,40 +815,45 @@ async function runSearch(q) {
     }
   } catch (e) { if (seq === searchSeq) $('searchHead').textContent = 'Search failed: ' + e.message; }
   if (seq !== searchSeq) return;
-  // rerank Spotify's results by how closely they match what you typed
   remote = remote.map((tr, i) => ({ tr, s: fuzzy(q, label(tr)) - i * 0.01 })).sort((a, b) => b.s - a.s).map(x => x.tr);
   const seen = new Set();
-  searchResults = [...local, ...remote].filter(t => !seen.has(t.id) && seen.add(t.id)).slice(0, 12);
+  searchResults = [...local, ...remote].filter(t => !seen.has(t.id) && seen.add(t.id)).slice(0, 10);
   const exact = searchResults[0] && fuzzy(q, label(searchResults[0])) > 0.95;
   $('searchHead').textContent = !searchResults.length ? 'Nothing found. Try the artist name too.' : exact ? 'Results' : 'Did you mean one of these?';
   renderList($('searchList'), searchResults, null);
-  searchResults.forEach(tr => { if (meta.bpm[tr.id] === undefined) lookupBpm(tr).then(() => { meta.bpm = store.get('bpm', {}); }); });
 }
 
-async function play(track, d) {
+async function play(track, d, mode) {
   if (d) { diff = d; store.set('diff', d); }
+  audioCtx();                       // unlock audio inside the tap
   if (game) game.destroy(false);
   lastPlayed = track;
+  lastMode = mode || (track.manual ? 'tap' : track.id === 'demo' ? 'clip' : playMode);
   const im = track.album.images; setBg(im.length ? im[0].url : '');
-  if (track.id === 'demo') audioCtx();       // must happen inside the tap
-  game = new Game(track, diff);
+  game = new Game(track, diff, lastMode);
   touchLane.clear();
   await game.start();
 }
-function quit() { if (game) game.destroy(); game = null; $('pauseMenu').classList.add('hidden'); $('countin').classList.add('hidden'); setBg(''); const lib = store.get('tok') && !EMBED; showScreen(lib ? 'library' : 'setup'); if (lib) renderTracks(); }
+function quit() {
+  if (game) game.destroy(); game = null;
+  ['pauseMenu', 'countin', 'loading'].forEach(id => $(id).classList.add('hidden'));
+  setBg('');
+  const lib = store.get('tok') && !EMBED;
+  showScreen(lib ? 'library' : 'setup'); if (lib) renderTracks();
+}
 
 function showResults(gm) {
   const c = gm.counts;
-  const total = c.perfect + c.great + c.good + c.miss || 1;
-  const acc = (c.perfect + c.great * 0.7 + c.good * 0.4) / total;
-  const grade = c.miss === 0 && c.great + c.good === 0 && total > 1 ? 'S+' : acc >= 0.95 ? 'S' : acc >= 0.88 ? 'A' : acc >= 0.78 ? 'B' : acc >= 0.65 ? 'C' : 'D';
+  const judged = c.perfect + c.great + c.good + c.miss || 1;
+  const acc = (c.perfect + c.great * 0.7 + c.good * 0.4) / judged;
+  const grade = c.miss === 0 && c.great + c.good === 0 && judged > 1 ? 'S+' : acc >= 0.95 ? 'S' : acc >= 0.88 ? 'A' : acc >= 0.78 ? 'B' : acc >= 0.65 ? 'C' : 'D';
   $('grade').textContent = grade;
   $('resTitle').textContent = gm.track.name;
-  $('resArtist').textContent = gm.track.artists.map(a => a.name).join(', ') + ' · ' + DIFF[gm.diff].label;
+  $('resArtist').textContent = artistsOf(gm.track) + ' · ' + DIFF[gm.diff].label + ' · ' + (gm.mode === 'clip' ? 'clip' : gm.mode === 'full' ? 'full song' : 'tap-along');
   const st = [['Score', gm.score.toLocaleString()], ['Accuracy', (acc * 100).toFixed(1) + '%'], ['Max combo', gm.maxCombo], ['Perfect', c.perfect], ['Great', c.great], ['Good', c.good], ['Miss', c.miss], ['Notes', c.perfect + c.great + c.good + c.miss]];
   const box = $('resStats'); box.textContent = '';
   for (const [k, v] of st) { const d = document.createElement('div'); const b = document.createElement('b'); b.textContent = v; const s = document.createElement('span'); s.textContent = k; d.append(b, s); box.appendChild(d); }
-  const best = store.get('best', {}), key = gm.track.id + '|' + gm.diff, prev = best[key];
+  const best = store.get('best', {}), key = gm.track.id + '|' + gm.diff + '|' + gm.mode, prev = best[key];
   if (!prev || gm.score > prev.score) { best[key] = { score: gm.score, grade }; store.set('best', best); $('resBest').textContent = prev ? 'New best! Previous: ' + prev.score.toLocaleString() : 'First clear!'; }
   else $('resBest').textContent = 'Best: ' + prev.score.toLocaleString() + ' (' + prev.grade + ')';
   game = null;
@@ -794,29 +862,30 @@ function showResults(gm) {
 
 // wiring
 $('redirectUri').textContent = REDIRECT;
-$('clientId').value = store.get('clientId', '2db5627480fb44c2b27c189919b18070');
+$('clientId').value = clientId();
 $('copyRedirect').onclick = async () => { try { await navigator.clipboard.writeText(REDIRECT); $('copyRedirect').textContent = 'Copied'; } catch { $('copyRedirect').textContent = 'Select it'; } };
 $('connectBtn').onclick = login;
-$('demoBtn').onclick = $('demoBtn2').onclick = () => play(DEMO);
+$('demoBtn').onclick = $('demoBtn2').onclick = () => play(DEMO, diff, 'clip');
 $('moreBtn').onclick = () => loadLikes(true);
-$('groupSeg').onclick = e => { const g = e.target.dataset && e.target.dataset.g; if (!g) return; groupBy = g; store.set('groupBy', g); renderDiff(); renderTracks(); };
+$('groupSeg').onclick = e => { const g = e.target.dataset && e.target.dataset.g; if (!g) return; groupBy = g; store.set('groupBy', g); renderSegs(); renderTracks(); };
+$('modeSeg').onclick = e => { const m = e.target.dataset && e.target.dataset.m; if (!m || m === playMode) return; playMode = m; store.set('playMode', m); renderSegs(); renderTracks(); };
 $('search').addEventListener('input', e => { clearTimeout(searchTimer); const v = e.target.value; searchTimer = setTimeout(() => runSearch(v), 350); });
 $('search').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(searchTimer); runSearch(e.target.value); e.target.blur(); } });
 $('clearSearch').onclick = () => { $('search').value = ''; runSearch(''); };
 $('pauseBtn').onclick = () => game && game.pause();
 $('resumeBtn').onclick = () => game && game.resume();
-$('restartBtn').onclick = () => { $('pauseMenu').classList.add('hidden'); if (lastPlayed) play(lastPlayed); };
+$('restartBtn').onclick = () => { $('pauseMenu').classList.add('hidden'); if (lastPlayed) play(lastPlayed, diff, lastMode); };
 $('quitBtn').onclick = quit;
 $('finishBtn').onclick = () => { $('pauseMenu').classList.add('hidden'); game && game.finish(); };
-$('manualBtn').onclick = $('manualBtn2').onclick = e => play(manualTrack($(e.currentTarget.id === 'manualBtn' ? 'manualName' : 'manualName2').value));
-$('againBtn').onclick = () => lastPlayed && play(lastPlayed);
+$('manualBtn').onclick = $('manualBtn2').onclick = e => play(manualTrack($(e.currentTarget.id === 'manualBtn' ? 'manualName' : 'manualName2').value), diff, 'tap');
+$('againBtn').onclick = () => lastPlayed && play(lastPlayed, diff, lastMode);
 $('backBtn').onclick = quit;
 $('logoutBtn').onclick = () => { store.del('tok'); tracks = []; showScreen('setup'); };
 $('offset').value = settings.offset; $('offsetVal').textContent = settings.offset + ' ms';
 $('offset').oninput = e => { settings.offset = +e.target.value; store.set('offset', settings.offset); $('offsetVal').textContent = settings.offset + ' ms'; };
 $('hitSounds').checked = settings.hitSounds;
 $('hitSounds').onchange = e => { settings.hitSounds = e.target.checked; store.set('hitSounds', settings.hitSounds); };
-renderDiff();
+renderSegs();
 
 (async () => {
   if (EMBED) { document.body.classList.add('embed'); showScreen('setup'); return; }
@@ -825,6 +894,6 @@ renderDiff();
   else showScreen('setup');
 })();
 
-// expose a tiny hook for automated tests
-window.__ll = { genChart, fuzzy, get game() { return game; } };
+// a small hook for automated tests
+window.__ll = { genChart, fuzzy, findClip, get game() { return game; } };
 })();
