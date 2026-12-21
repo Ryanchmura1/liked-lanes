@@ -42,6 +42,7 @@ function stepFx(gm) {
   gm.fx = gm.fx.filter(f => f.life > 0);
   return pn;
 }
+let curC = ['#ffffff'];
 const JCOL = { synced: '#7dffb0', perfect: '#fff27a', great: '#7fe9ff', good: '#c9a8ff', miss: '#ff5a6e' };
 
 function texts(ctx, g, gm, now, font, mono) {
@@ -51,7 +52,9 @@ function texts(ctx, g, gm, now, font, mono) {
     const k = 1 + Math.max(0, 0.2 - age / 1000);
     ctx.globalAlpha = 1 - age / 550;
     ctx.font = `700 ${Math.round(30 * k)}px ${font}`;
-    ctx.fillStyle = mono || JCOL[jd.text] || JCOL.miss;
+    // judgement text in the theme's own colours, so one-colour themes stay calm
+    const jc = { synced: '#ffffff', perfect: '#ffffff', great: curC[1] || curC[0], good: curC[2] || curC[0], miss: '#8c8ea6', 'off beat': '#8c8ea6' };
+    ctx.fillStyle = mono || jc[jd.text] || '#8c8ea6';
     const jy = g.hitY - g.padR - 70;
     ctx.fillText(jd.text.toUpperCase(), W / 2, jy);
     if (jd.sub) { ctx.font = `600 15px ${font}`; ctx.fillStyle = mono || 'rgba(255,255,255,0.75)'; ctx.fillText(jd.sub, W / 2, jy + 22); }
@@ -304,7 +307,7 @@ function drawLcd(ctx, g, gm, now, C, ink) {
 function draw(ctx, W, H, gm, now, theme, skin) {
   const g = geom(W, H, gm.lanes);
   ctx.clearRect(0, 0, W, H);
-  const C = theme.colors.slice(0, gm.lanes);
+  const C = theme.colors.slice(0, gm.lanes); curC = C;
   if (skin === 'depth') drawDepth(ctx, g, gm, now, C);
   else if (skin === 'lcd') drawLcd(ctx, g, gm, now, C, theme.ink);
   else drawGlow(ctx, g, gm, now, C);

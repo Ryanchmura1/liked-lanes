@@ -34,7 +34,7 @@ button,.btn{font:600 15px var(--body);letter-spacing:-.01em;min-height:44px;padd
 button:active{transform:scale(.96)}
 button:disabled{opacity:.4}
 button:focus-visible,.btn:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
-.primary{background:var(--pink);background:linear-gradient(180deg,color-mix(in srgb,var(--pink) 88%,#fff),var(--pink));width:100%;margin-top:8px;color:#fff;box-shadow:0 8px 24px color-mix(in srgb,var(--pink) 32%,transparent),inset 0 1px 0 rgba(255,255,255,.25)}
+.primary{background:var(--pink);background:linear-gradient(180deg,color-mix(in srgb,var(--pink) 88%,#fff),var(--pink));width:100%;margin-top:8px;color:var(--on-accent,#fff);box-shadow:0 8px 24px color-mix(in srgb,var(--pink) 32%,transparent),inset 0 1px 0 rgba(255,255,255,.25)}
 .small-btn{width:auto;margin:0;min-height:36px;font-size:14px;padding:0 14px;border-radius:10px}
 .ghost{background:rgba(255,255,255,.07)}
 .ghost:hover{background:rgba(255,255,255,.1)}
@@ -50,7 +50,7 @@ button:focus-visible,.btn:focus-visible{outline:2px solid var(--cyan);outline-of
 .seg{display:flex;background:rgba(255,255,255,.06);border-radius:11px;padding:3px}
 .seg button{flex:1;min-height:32px;padding:0 10px;font-size:13.5px;background:none;border-radius:8px;color:var(--dim)}
 .seg button.on{background:rgba(255,255,255,.14);color:var(--ink);box-shadow:0 2px 8px rgba(0,0,0,.25)}
-#modeSeg button.on{background:linear-gradient(180deg,color-mix(in srgb,var(--pink) 88%,#fff),var(--pink));color:#fff}
+#modeSeg button.on{background:linear-gradient(180deg,color-mix(in srgb,var(--pink) 88%,#fff),var(--pink));color:var(--on-accent,#fff)}
 #groupSeg{background:none;padding:0;gap:18px;justify-content:flex-start}
 #groupSeg button{flex:none;padding:0 0 4px;min-height:28px;border-radius:0;font-size:13px;border-bottom:2px solid transparent;box-shadow:none}
 #groupSeg button.on{background:none;box-shadow:none;border-bottom-color:var(--pink)}
@@ -223,3 +223,4 @@ body.skin-lcd{font-size:21px;background:#141414}
 .synctip b{display:block;color:var(--ink);font-size:14px;margin-bottom:2px}
 .synctip b::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:#7dffb0;margin-right:8px;vertical-align:2px;box-shadow:0 0 8px #7dffb0;animation:breathe 1s infinite}
 .skin-lcd .synctip{background:color-mix(in srgb,var(--ink-lcd) 7%,#040404);border:2px solid var(--line);border-radius:2px}
+.primary{text-shadow:none}

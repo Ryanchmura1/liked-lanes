@@ -223,6 +223,27 @@ function chart(an, diff, startMs) {
     }
     prevLane = lane; prevT = o.t; prevH = h[i];
   });
+  // make sure every level has some holds. On Hard (two thumbs, four lanes) a
+  // hold may run while the other thumb keeps tapping on the other side.
+  const wantHolds = Math.round(notes.length * L.holdMax * 0.7);
+  if (holds < wantHolds) {
+    const half = l => L.lanes === 4 ? (l < 2 ? 0 : 1) : 0, sameTime = (a, b) => Math.abs(a.time - b.time) < 2;
+    const cands = [];
+    notes.forEach((n, i) => {
+      if (n.len || notes.some(m => m !== n && sameTime(m, n))) return;   // skip chords
+      let free = Infinity;
+      for (let k = i + 1; k < notes.length; k++) { const m = notes[k]; if (L.lanes !== 4 || half(m.lane) === half(n.lane)) { free = m.time - n.time; break; } }
+      const len = Math.min(P * 2, free - P * 0.5);
+      if (len >= P * 0.95) cands.push({ n, len });
+    });
+    cands.sort((a, b) => b.len - a.len);
+    let added = 0;
+    for (const c of cands) {
+      if (holds + added >= wantHolds) break;
+      if (notes.some(m => m.len && Math.abs(m.time - c.n.time) < P * 3)) continue;   // spread them out
+      c.n.len = Math.round(c.len / (P * 0.25)) * P * 0.25; added++;
+    }
+  }
   // a held lane can't take another note until it is released
   const busy = new Array(4).fill(-1);
   return notes.filter(n => { if (n.time <= busy[n.lane]) return false; if (n.len) busy[n.lane] = n.time + n.len + 60; return true; });

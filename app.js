@@ -18,8 +18,10 @@ const store = {
 const EMBED = !!window.LL_EMBED;
 const REDIRECT = location.origin + location.pathname.replace(/index\.html$/, '');
 const SCOPES = 'user-library-read user-read-playback-state user-modify-playback-state user-read-currently-playing';
-const settings = { offset: store.get('offset', 0), hitSounds: store.get('hitSounds', false), theme: store.get('theme', 'neon'), skin: store.get('skin', 'depth') };
+const settings = { offset: store.get('offset', 0), hitSounds: store.get('hitSounds', false), theme: store.get('theme', 'midnight'), skin: store.get('skin', 'depth') };
 // the 3D stage became the default look in v11: switch everyone over once
+// v15: the calmer one-colour Midnight theme became the default; switch everyone once
+if (!store.get('midnight', false)) { settings.theme = 'midnight'; store.set('theme', 'midnight'); store.set('midnight', true); }
 if (!store.get('stage3d', false)) { settings.skin = 'depth'; store.set('skin', 'depth'); store.set('stage3d', true); }
 const DIFF = {
   easy:   { approach: 1500, label: 'Easy',   lanes: 3 },
@@ -28,6 +30,7 @@ const DIFF = {
 };
 // colour themes; ink is the single colour used by the Pocket LCD style
 const THEMES = {
+  midnight: { name: 'Midnight', colors: ['#dfe3ff', '#aab4ff', '#7f8cff', '#c4cbff'], ink: '#b8c0ff' },
   neon:   { name: 'Neon',       colors: ['#ff3d7f', '#ffc23d', '#2ee6ff', '#a77bff'], ink: '#ff6fa3' },
   ocean:  { name: 'Ocean',      colors: ['#3df5ff', '#3d9bff', '#8a7bff', '#3dffc2'], ink: '#62d6ff' },
   ember:  { name: 'Ember',      colors: ['#ff5a36', '#ffb02e', '#ff2e63', '#ffd96b'], ink: '#ff8a3d' },
@@ -625,7 +628,7 @@ class Game {
       if (d < -WIN.good) break;
       if (Math.abs(d) < bd) { bd = Math.abs(d); best = n; }
     }
-    if (!best || bd > WIN.good) return;     // stray taps cost nothing
+    if (!best || bd > WIN.good) { this.breakCombo('miss', true); return; }   // tapping an empty lane breaks the combo
     const err = now - this.noteTime(best);
     const j = bd <= WIN.perfect ? 'perfect' : bd <= WIN.great ? 'great' : 'good';
     this.award(j, lane, j === 'perfect' ? '' : err < 0 ? 'early' : 'late');
@@ -650,7 +653,7 @@ class Game {
     const n = j === 'perfect' ? 16 : 9;
     for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, v = 2 + Math.random() * 5; this.fx.push({ lane, x: 0, y: 0, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 2, life: 1 }); }
   }
-  breakCombo(text) { this.counts.miss++; this.combo = 0; this.mult = 1; this.judge = { text: text || 'miss', at: performance.now(), lane: -1 }; }
+  breakCombo(text, stray) { if (!stray) this.counts.miss++; this.combo = 0; this.mult = 1; this.judge = { text: text || 'miss', at: performance.now(), lane: -1 }; }
   onExternalPause() { if (this.state === 'play' || this.state === 'countin') this.pause(true); }
   async pause(external) {
     if (!['play', 'countin'].includes(this.state)) return;
@@ -891,7 +894,7 @@ function renderSegs() {
   if ($('builder')) $('builder').classList.toggle('hidden', playMode !== 'full');
   document.querySelectorAll('#groupSeg button').forEach(b => { b.classList.toggle('on', b.dataset.g === groupBy); b.setAttribute('aria-checked', b.dataset.g === groupBy); });
   document.querySelectorAll('#modeSeg button').forEach(b => { b.classList.toggle('on', b.dataset.m === playMode); b.setAttribute('aria-checked', b.dataset.m === playMode); });
-  $('modeNote').textContent = playMode === 'clip' ? '30-second clips, played right here, notes built from the real audio.' : 'Plays on Spotify on your phone. Tap the beat 4 times to sync. Songs added from your files play right here.';
+  $('modeNote').textContent = playMode === 'clip' ? '30-second clips, played right here, notes built from the real audio.' : 'Plays on Spotify on your phone and syncs as you play. Songs added from your files play right here.';
 }
 
 function saveBtn(tr) {
@@ -1211,6 +1214,8 @@ function applyLook() {
   document.body.classList.add('skin-' + settings.skin);
   const r = document.documentElement.style;
   r.setProperty('--pink', th.colors[0]); r.setProperty('--amber', th.colors[1]); r.setProperty('--cyan', th.colors[2]); r.setProperty('--violet', th.colors[3]); r.setProperty('--ink-lcd', th.ink);
+  const n = parseInt(th.colors[0].slice(1), 16), lum = (0.299 * (n >> 16 & 255) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) / 255;
+  r.setProperty('--on-accent', lum > 0.62 ? '#0b0b14' : '#fff');
   document.querySelectorAll('#skinPick button').forEach(b => b.classList.toggle('on', b.dataset.s === settings.skin));
   document.querySelectorAll('#themePick button').forEach(b => b.classList.toggle('on', b.dataset.t === settings.theme));
 }
@@ -1247,7 +1252,7 @@ renderSegs();
 
 // Pick up new versions by itself: Safari and home-screen apps can hold on to
 // an old page, so compare with version.json and reload onto a fresh URL.
-const VERSION = 14;
+const VERSION = 15;
 async function checkVersion() {
   if (EMBED || (game && game.state !== 'done')) return;
   try {
