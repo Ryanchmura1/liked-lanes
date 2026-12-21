@@ -236,6 +236,9 @@ function chart(an, diff, startMs) {
 function stretch(an, diff, songMs, lanes) {
   const P = an.period, ph = an.phase;
   const notes = chart(an, diff, 0).map(n => ({ b: Math.round((n.time - ph) / P * 4) / 4, lane: n.lane, len: n.len / P }));
+  // outside the preview the exact rhythm is a guess, so keep notes on beats and
+  // half-beats: they always sit on the song's pulse even where the riff differs
+  for (let i = notes.length - 1; i >= 0; i--) if (notes[i].b % 0.5 !== 0) notes.splice(i, 1);
   let size = 16;
   const whole = s => Math.floor((an.duration - ph - P * 0.5) / P / s);
   if (whole(16) < 1) size = 8;

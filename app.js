@@ -283,7 +283,6 @@ class ClipClock {
 // and corrected from /me/player polls.
 class SpotifyClock {
   constructor(track, follow, deviceId) { this.track = track; this.follow = follow; this.deviceId = deviceId; this.anchor = 0; this.paused = true; this.pausedAt = 0; this.locked = false; this.bias = 0; this.n = 0; this.stopped = false; this.ended = false; }
-  now() { return this.paused ? this.pausedAt : performance.now() - this.anchor; }
   // Start the song on the phone and make sure it really plays before the notes
   // move. If Spotify is asleep, show the wait panel; its button opens this very
   // song in Spotify, and the game takes over as soon as you come back.
@@ -331,24 +330,40 @@ class SpotifyClock {
       return false;
     } finally { $('waitDev').classList.add('hidden'); }
   }
-  async loop() { while (!this.stopped) { await this.poll(); await sleep(this.n < 8 ? 900 : 2500); } }
+  // Keeping in step with Spotify: poll its position often at first, then every
+  // couple of seconds. Each reading is timed by its round trip; slow readings are
+  // ignored, the rest are median-filtered, and small differences are eased in
+  // (so notes never visibly jump) while big ones (a late start, a seek, a stall)
+  // snap at once.
+  async loop() { while (!this.stopped) { await this.poll(); await sleep(this.n < 10 ? 700 : 2000); } }
+  now() {
+    if (this.paused) return this.pausedAt;
+    const pn = performance.now();
+    if (this.slew && this.lastNow) { const step = Math.min(Math.abs(this.slew), (pn - this.lastNow) * 0.06) * Math.sign(this.slew); this.anchor -= step; this.slew -= step; }
+    this.lastNow = pn;
+    return pn - this.anchor;
+  }
   async poll() {
     const t0 = performance.now(); let s;
     try { const r = await api('/me/player'); if (r.status !== 200) return; s = await r.json(); } catch { return; }
-    const mid = (t0 + performance.now()) / 2;
+    const t1 = performance.now(), mid = (t0 + t1) / 2, rtt = t1 - t0;
     if (this.stopped) return;
     if (!s.item || s.item.id !== this.track.id) { if (this.n > 2) this.ended = true; return; }
     this.n++;
     if (!s.is_playing) { if (!this.paused) { this.pausedAt = s.progress_ms; this.paused = true; game && game.onExternalPause(); } return; }
-    if (this.paused && game && game.state !== 'paused') { this.paused = false; this.anchor = mid - s.progress_ms + this.bias; }
-    const off = s.progress_ms - (mid - this.anchor);
-    if (this.follow) this.anchor -= this.n < 3 ? off : Math.abs(off) > 400 ? off : off * 0.25;
-    else if (!this.locked) this.anchor -= this.n < 3 ? off : off * 0.4;
-    else if (Math.abs(off - this.bias) > 500) this.anchor -= off - this.bias;
+    if (this.paused && game && game.state !== 'paused') { this.paused = false; this.slew = 0; this.anchor = mid - s.progress_ms; this.n = 0; this.offs = []; return; }
+    const off = s.progress_ms - (mid - this.anchor) - (this.slew || 0);   // + means Spotify is ahead of us
+    this.minRtt = Math.min(this.minRtt || 1e9, rtt);
+    if (Math.abs(off) > 350) { this.anchor -= off; this.slew = 0; this.offs = []; return; }   // late start, seek or stall
+    if (rtt > this.minRtt * 1.8 + 60) return;          // a slow reading can't be trusted
+    (this.offs = this.offs || []).push(off); if (this.offs.length > 5) this.offs.shift();
+    const m = median(this.offs);
+    if (this.follow || !this.locked) { if (Math.abs(m) > 15) { this.slew = (this.slew || 0) + m * (this.offs.length < 3 ? 1 : 0.6); this.offs = this.offs.map(o => o - m); } }
+    else if (Math.abs(m - this.bias) > 500) this.anchor -= m - this.bias;
   }
   lock() { this.locked = true; this.bias = 0; }
   async pause() { this.pausedAt = this.now(); this.paused = true; try { await api('/me/player/pause', { method: 'PUT' }); } catch {} }
-  async resume() { try { await api('/me/player/play', { method: 'PUT' }); } catch {} this.anchor = performance.now() - this.pausedAt + 150; this.paused = false; }
+  async resume() { try { await api('/me/player/play', { method: 'PUT' }); } catch {} this.anchor = performance.now() - this.pausedAt + 150; this.slew = 0; this.offs = []; this.n = 0; this.paused = false; }
   async stop(pauseSpotify) { this.stopped = true; if (pauseSpotify) try { await api('/me/player/pause', { method: 'PUT' }); } catch {} }
 }
 // Spotify only lists the phone as a speaker while its app is awake, so if
@@ -948,8 +963,10 @@ function trackRow(tr, best, search) {
   li.append(thumb, t);
   return li;
 }
+const playable = tr => listened.has(tr.id) || !(clipCache[tr.id] && clipCache[tr.id].none && !hasClip(tr));
 function renderList(ul, list, groupFn, search) {
   const best = store.get('best', {});
+  list = list.filter(playable);
   ul.textContent = '';
   if (!groupFn) { list.forEach(tr => ul.appendChild(trackRow(tr, best, search))); return; }
   const groups = new Map();
@@ -1053,7 +1070,8 @@ async function loadLikes(more) {
         likesOffset++;            // count only what was looked at, so "Load more" carries on from here
         const tr = it.track;
         if (!tr || !tr.id || tr.is_local || tracks.some(t => t.id === tr.id)) continue;
-        if (playMode === 'full' || await findClip(tr)) {
+        // only songs that can actually be played: an exact level, a ready level, or a preview to read
+        if (listened.has(tr.id) || quick.has(tr.id) || await findClip(tr)) {
           tracks.push(tr); renderTracks();
           $('libStatus').textContent = `Finding songs with playable audio… ${tracks.length}/${goal}`;
         } else skipped++;
@@ -1229,7 +1247,7 @@ renderSegs();
 
 // Pick up new versions by itself: Safari and home-screen apps can hold on to
 // an old page, so compare with version.json and reload onto a fresh URL.
-const VERSION = 13;
+const VERSION = 14;
 async function checkVersion() {
   if (EMBED || (game && game.state !== 'done')) return;
   try {
