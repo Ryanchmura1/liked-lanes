@@ -18,7 +18,7 @@ const store = {
 const EMBED = !!window.LL_EMBED;
 const REDIRECT = location.origin + location.pathname.replace(/index\.html$/, '');
 const SCOPES = 'user-library-read user-read-playback-state user-modify-playback-state user-read-currently-playing';
-const settings = { offset: store.get('offset', 0), hitSounds: store.get('hitSounds', false), theme: store.get('theme', 'midnight'), skin: store.get('skin', 'depth') };
+const settings = { offset: store.get('offset', 0), hitSounds: store.get('hitSounds', false), learn: store.get('learn', true), theme: store.get('theme', 'midnight'), skin: store.get('skin', 'depth') };
 // the 3D stage became the default look in v11: switch everyone over once
 // v15: the calmer one-colour Midnight theme became the default; switch everyone once
 if (!store.get('midnight', false)) { settings.theme = 'midnight'; store.set('theme', 'midnight'); store.set('midnight', true); }
@@ -531,6 +531,7 @@ class Game {
       this.startSync();
       const ok = await this.clock.start(); if (!ok) return quit();
       this.state = 'play';
+      startLearning(this);
       return;
     }
     // beat-only modes need the tap-along lock
@@ -654,10 +655,16 @@ class Game {
     for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, v = 2 + Math.random() * 5; this.fx.push({ lane, x: 0, y: 0, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 2, life: 1 }); }
   }
   breakCombo(text, stray) { if (!stray) this.counts.miss++; this.combo = 0; this.mult = 1; this.judge = { text: text || 'miss', at: performance.now(), lane: -1 }; }
-  onExternalPause() { if (this.state === 'play' || this.state === 'countin') this.pause(true); }
+  onExternalPause() {
+    // if Spotify stopped right after the mic opened, this phone won't play and record at once:
+    // give up listening for good, and carry on with the song
+    if (this.learning && performance.now() - this.learning.t0 < 6000) { stopLearning(this, false); store.set('micBlocked', true); this.clock.resume(); return; }
+    if (this.state === 'play' || this.state === 'countin') this.pause(true);
+  }
   async pause(external) {
     if (!['play', 'countin'].includes(this.state)) return;
     this.prevState = this.state; this.state = 'paused';
+    if (this.learning) stopLearning(this, false);      // a pause breaks the recording's timeline
     if (!external && this.clock) await this.clock.pause();
     $('pauseMenu').classList.remove('hidden');
   }
@@ -667,10 +674,12 @@ class Game {
     $('syncTip').classList.add('hidden');
     this.state = 'done';
     cancelAnimationFrame(this.raf);
+    const learnt = this.learning ? stopLearning(this, true) : null;
     if (this.clock) await this.clock.stop(true);
     showResults(this);
+    if (learnt) learnt.then(ok => { if (ok) $('resBest').textContent += ' Exact level saved: next time every note follows the real song.'; });
   }
-  destroy(pauseSpotify = true) { $('syncTip').classList.add('hidden'); this.state = 'done'; cancelAnimationFrame(this.raf); if (this.clock) this.clock.stop(pauseSpotify); $('loading').classList.add('hidden'); }
+  destroy(pauseSpotify = true) { if (this.learning) stopLearning(this, false); $('syncTip').classList.add('hidden'); this.state = 'done'; cancelAnimationFrame(this.raf); if (this.clock) this.clock.stop(pauseSpotify); $('loading').classList.add('hidden'); }
 
   frame = () => {
     if (this.state === 'done') return;
@@ -759,6 +768,43 @@ function closeMic() {
 }
 function setRow(id, st) { builder.status[id] = st; renderBuilder(); renderTracks(); }
 
+// Turn a mic recording into a full-song level. marks pair song time with
+// recording time, so the level lands exactly where the music was heard.
+async function saveRecording(rec, tr, rate) {
+  const all = new Float32Array(rec.n); let o = 0; for (const ch of rec.chunks) { all.set(ch, o); o += ch.length; }
+  rec.chunks = [];
+  const outLen = Math.floor(all.length / rate * LLAnalysis.SR), x = new Float32Array(outLen), r = rate / LLAnalysis.SR;
+  for (let i = 0; i < outLen; i++) { const p = i * r, j = Math.floor(p), f = p - j; x[i] = all[j] * (1 - f) + (all[j + 1] || 0) * f; }
+  await sleep(20);
+  const an = LLAnalysis.analyzeSamples(x);
+  const marks = rec.marks.filter(m => m[1] > 3000);
+  const offset = marks.length ? median(marks.map(m => m[0] - m[1])) : 0;
+  const level = { v: 1, src: 'mic', bpm: an.bpm, period: an.period, phase: ((an.phase + offset) % an.period + an.period) % an.period, duration: an.duration + offset,
+    onsets: an.onsets.map(on => ({ ...on, t: on.t + offset })).filter(on => on.t > 0), at: Date.now() };
+  await idb.set(tr.id, level);
+  markListened(tr.id, true);
+  const bpm = store.get('bpm', {}); bpm[tr.id] = Math.round(an.bpm); store.set('bpm', bpm);
+}
+
+// Learn while you play: the song is already coming out of the phone speaker,
+// so the mic listens along and the whole song becomes an exact level for next time.
+async function startLearning(gm) {
+  if (!settings.learn || EMBED || store.get('micBlocked', false) || listened.has(gm.track.id) || builder.running) return;
+  try { await ensureMic(); } catch { return; }
+  if (game !== gm || gm.state === 'done') { closeMic(); return; }
+  const rec = builder.cur = { track: gm.track, chunks: [], n: 0, marks: [], level: 0, peak: 0, done: false, clock: gm.clock, t0: performance.now() };
+  gm.learning = rec;
+  setTimeout(() => { if (gm.learning === rec && rec.peak < 0.004) stopLearning(gm, false); }, 20000);   // can't hear it (headphones?)
+}
+function stopLearning(gm, keep) {
+  const rec = gm.learning; gm.learning = null; if (!rec) return null;
+  rec.done = true; if (builder.cur === rec) builder.cur = null;
+  const rate = builder.mic ? builder.mic.rate : 0;
+  closeMic();
+  const heard = rec.marks.length ? rec.marks[rec.marks.length - 1][0] - rec.marks[0][0] : 0;
+  if (!keep || !rate || rec.peak < 0.004 || heard < gm.duration * 0.85) return null;
+  return saveRecording(rec, gm.track, rate).then(() => { renderTracks(); return true; }).catch(() => false);
+}
 async function buildOne(tr) {
   const mic = builder.mic;
   const rec = builder.cur = { track: tr, chunks: [], n: 0, marks: [], level: 0, peak: 0, done: false, clock: new SpotifyClock(tr, true, builder.deviceId) };
@@ -787,21 +833,7 @@ async function buildOne(tr) {
   await rec.clock.stop(true);
   builder.cur = null;
   if (!builder.running) { setRow(tr.id, 'queued'); return 'stop'; }
-  try {
-    const all = new Float32Array(rec.n); let o = 0; for (const ch of rec.chunks) { all.set(ch, o); o += ch.length; }
-    rec.chunks = [];
-    const outLen = Math.floor(all.length / mic.rate * LLAnalysis.SR), x = new Float32Array(outLen), r = mic.rate / LLAnalysis.SR;
-    for (let i = 0; i < outLen; i++) { const p = i * r, j = Math.floor(p), f = p - j; x[i] = all[j] * (1 - f) + (all[j + 1] || 0) * f; }
-    const an = LLAnalysis.analyzeSamples(x);
-    const marks = rec.marks.filter(m => m[1] > 3000);
-    const offset = marks.length ? median(marks.map(m => m[0] - m[1])) : 0;
-    const level = { v: 1, bpm: an.bpm, period: an.period, phase: ((an.phase + offset) % an.period + an.period) % an.period, duration: an.duration + offset,
-      onsets: an.onsets.map(on => ({ ...on, t: on.t + offset })).filter(on => on.t > 0), at: Date.now() };
-    await idb.set(tr.id, level);
-    markListened(tr.id, true);
-    const bpm = store.get('bpm', {}); bpm[tr.id] = Math.round(an.bpm); store.set('bpm', bpm);
-    setRow(tr.id, 'ready');
-  } catch (e) { setRow(tr.id, 'failed'); }
+  try { await saveRecording(rec, tr, mic.rate); setRow(tr.id, 'ready'); } catch (e) { setRow(tr.id, 'failed'); }
   return 'ok';
 }
 async function startBuilder() {
@@ -1207,6 +1239,8 @@ $('logoutBtn').onclick = () => { store.del('tok'); tracks = []; showScreen('setu
 $('offset').value = settings.offset; $('offsetVal').textContent = settings.offset + ' ms';
 $('offset').oninput = e => { settings.offset = +e.target.value; store.set('offset', settings.offset); $('offsetVal').textContent = settings.offset + ' ms'; };
 $('hitSounds').checked = settings.hitSounds;
+$('learnMic').checked = settings.learn;
+$('learnMic').onchange = e => { settings.learn = e.target.checked; store.set('learn', settings.learn); if (settings.learn) store.set('micBlocked', false); };
 $('hitSounds').onchange = e => { settings.hitSounds = e.target.checked; store.set('hitSounds', settings.hitSounds); };
 $('bdToggle').onclick = () => builder.running ? stopBuilder() : startBuilder();
 $('bdDevice').onchange = e => { builder.deviceId = e.target.value; store.set('buildDevice', builder.deviceId); };
@@ -1259,7 +1293,7 @@ renderSegs();
 
 // Pick up new versions by itself: Safari and home-screen apps can hold on to
 // an old page, so compare with version.json and reload onto a fresh URL.
-const VERSION = 16;
+const VERSION = 17;
 async function checkVersion() {
   if (EMBED || (game && game.state !== 'done')) return;
   try {

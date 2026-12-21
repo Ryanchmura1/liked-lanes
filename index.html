@@ -15,7 +15,7 @@
 <link rel="icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Inter:wght@400;600&family=VT323&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=16">
+<link rel="stylesheet" href="style.css?v=17">
 </head>
 <body>
 <div id="bg"></div>
@@ -159,6 +159,8 @@
     <input id="offset" type="range" min="-250" max="250" step="5" value="0">
     <p class="small">Raise it if notes feel early, lower it if they feel late. Bluetooth headphones often need about +150.</p>
     <label class="check"><input id="hitSounds" type="checkbox"> Tap sounds during full songs</label>
+    <label class="check"><input id="learnMic" type="checkbox"> Learn songs while I play</label>
+    <p class="small">While a Spotify song plays from the phone speaker, the mic listens along and saves an exact level, so from the second play every note follows the real song. Nothing is recorded or kept except the notes.</p>
     <div id="shareRow">
       <h3>Spotify</h3>
       <p class="small">You stay signed in on this browser, including after updates. iPhone home-screen apps keep separate storage: copy your sign-in here in Safari and paste it there once.</p>
@@ -192,8 +194,8 @@
   </div>
 </div>
 
-<script src="analysis.js?v=16"></script>
-<script src="render.js?v=16"></script>
-<script src="app.js?v=16"></script>
+<script src="analysis.js?v=17"></script>
+<script src="render.js?v=17"></script>
+<script src="app.js?v=17"></script>
 </body>
 </html>
