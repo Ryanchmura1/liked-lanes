@@ -1005,6 +1005,13 @@ async function fillGenres() {
 // decoded and analyzed in the background (nothing is played), and the result
 // is kept in IndexedDB so the song is ready on every later visit too.
 let quick = new Set(store.get('quick', []));
+// v16: rebuild every prepared song with the new arranger, and give songs that
+// had no preview another try, so nothing old is left over
+if (store.get('lvlv', 0) < 2) {
+  quick = new Set(); store.set('quick', []);
+  for (const k of Object.keys(clipCache)) if (clipCache[k].none) delete clipCache[k];
+  store.set('clips', clipCache); store.set('lvlv', 2);
+}
 const prep = { queue: [], busy: false, cur: null };
 const quickKey = id => 'q:' + id, fileKey = id => 'f:' + id;
 async function saveQuick(id, an) {
@@ -1252,7 +1259,7 @@ renderSegs();
 
 // Pick up new versions by itself: Safari and home-screen apps can hold on to
 // an old page, so compare with version.json and reload onto a fresh URL.
-const VERSION = 15;
+const VERSION = 16;
 async function checkVersion() {
   if (EMBED || (game && game.state !== 'done')) return;
   try {

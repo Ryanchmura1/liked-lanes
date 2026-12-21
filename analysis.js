@@ -249,45 +249,86 @@ function chart(an, diff, startMs) {
   return notes.filter(n => { if (n.time <= busy[n.lane]) return false; if (n.len) busy[n.lane] = n.time + n.len + 60; return true; });
 }
 
-// ---- a whole-song level from a short clip ----
-// The clip's chart is cut into 16-beat phrases. Busy phrases stand in for
-// choruses and lighter ones for verses, laid out over the song's length in a
-// typical pop shape (intro, verse, chorus, verse, chorus, bridge, choruses,
-// outro). Returns notes in beats from the song's first beat.
+// ---- a whole-song level from a short clip (arranger v2) ----
+// Only 30 s of the song can be heard, and nobody knows which 30 s, nor where the
+// bars start. So the arranger keeps to what holds everywhere in a song: its
+// beat grid, and its groove within one beat (are the off-beats and 16ths busy?).
+// From the clip it takes:
+//   groove  - how strongly each quarter of a beat is hit, averaged over the clip
+//   contour - the rise and fall of the melody, beat by beat, for the lanes
+// and lays them over the whole length: steady, repeatable patterns that always
+// sit on the song's pulse, building a little through the song, with holds.
+// Returns notes in beats from the song's first beat.
 function stretch(an, diff, songMs, lanes) {
-  const P = an.period, ph = an.phase;
-  const notes = chart(an, diff, 0).map(n => ({ b: Math.round((n.time - ph) / P * 4) / 4, lane: n.lane, len: n.len / P }));
-  // outside the preview the exact rhythm is a guess, so keep notes on beats and
-  // half-beats: they always sit on the song's pulse even where the riff differs
-  for (let i = notes.length - 1; i >= 0; i--) if (notes[i].b % 0.5 !== 0) notes.splice(i, 1);
-  let size = 16;
-  const whole = s => Math.floor((an.duration - ph - P * 0.5) / P / s);
-  if (whole(16) < 1) size = 8;
-  const phrases = [];
-  for (let p = 0; p < Math.max(1, whole(size)); p++) {
-    const ns = notes.filter(n => n.b >= p * size && n.b < (p + 1) * size).map(n => ({ b: n.b - p * size, lane: n.lane, len: Math.min(n.len, size - (n.b - p * size) - 0.5) }));
-    if (ns.length >= 2) phrases.push(ns);
+  const P = an.period, ph = an.phase, L = LEVELS[diff];
+  const slot = [0, 0, 0, 0], cnt = [0, 0, 0, 0], beatPitch = new Map();
+  for (const o of an.onsets) {
+    const q = (o.t - ph) / P * 4, k = Math.round(q);
+    if (Math.abs(q - k) > 0.3) continue;
+    const sl = ((k % 4) + 4) % 4; slot[sl] += o.s; cnt[sl]++;
+    const b = Math.floor(k / 4);
+    if (o.pitch && (!beatPitch.has(b) || beatPitch.get(b).s < o.s)) beatPitch.set(b, { p: 0.7 * o.pitch + 0.3 * o.bright, s: o.s });
   }
-  if (!phrases.length) return [];
-  const byDensity = [...phrases].sort((a, b) => b.length - a.length);
-  const half = Math.ceil(byDensity.length / 2);
-  const A = byDensity.slice(0, half), B = byDensity.length > 1 ? byDensity.slice(half) : A;
-  const light = ns => ns.filter(n => n.b % 1 === 0).filter((n, i, arr) => i === 0 || n.b - arr[i - 1].b >= 2 || arr.length < 6);
-  const total = Math.floor((songMs - ph - 2500) / P / size);
-  if (total < 1) return [];
-  const mid = 'BBAABBAALLAAAA', plan = ['I'];
-  for (let i = 0; plan.length < total - 1; i++) plan.push(i < mid.length ? mid[i] : 'BBAA'[(i - mid.length) % 4]);
-  if (total > 1) plan.push('O');
-  const used = { A: 0, B: 0 }, out = [];
-  plan.forEach((kind, p) => {
-    const cls = kind === 'A' || kind === 'O' ? 'A' : 'B', list = cls === 'A' ? A : B;
-    const k = used[cls]++, src = list[k % list.length];
-    const flip = Math.floor(k / list.length) % 2 === 1;
-    const ns = kind === 'I' || kind === 'L' || kind === 'O' ? light(src) : src;
-    for (const n of ns) out.push({ beat: p * size + n.b, lane: Math.min(lanes - 1, flip ? lanes - 1 - n.lane : n.lane), len: n.len });
-  });
-  const busy = new Array(8).fill(-1);
-  return out.filter(n => { if (n.beat <= busy[n.lane]) return false; if (n.len) busy[n.lane] = n.beat + n.len + 0.25; return true; });
+  const beats = Math.max(1, an.duration / P);
+  const g = slot.map(v => v / beats);                        // average hit strength per slot
+  const g0 = Math.max(g[0], 1e-6), off8 = g[2] / g0, off16 = Math.max(g[1], g[3]) / g0;
+  // melody contour: pitch per beat, as lane positions 0..1
+  const pit = [...beatPitch.entries()].sort((a, b) => a[0] - b[0]).map(e => e[1].p);
+  const sorted = [...pit].sort((a, b) => a - b);
+  const rank = v => { let lo = 0, hi = sorted.length; while (lo < hi) { const m = (lo + hi) >> 1; if (sorted[m] < v) lo = m + 1; else hi = m; } return sorted.length ? lo / sorted.length : 0.5; };
+  const contour = pit.length >= 8 ? pit.map(rank) : [0.2, 0.5, 0.8, 0.5, 0.2, 0.8, 0.5, 0.2];
+  const total = Math.floor((songMs - ph - 2500) / P);
+  if (total < 8) return [];
+  // which sub-beats get notes, per difficulty and section energy (0 calm, 1 main, 2 lift)
+  const busy8 = off8 > 0.35, busy16 = off16 > 0.4;
+  const pattern = (lvl, beat) => {
+    const odd = beat % 2;
+    if (diff === 'easy') return lvl === 0 ? (beat % 4 === 0 ? [0] : []) : lvl === 1 ? (odd ? [] : [0]) : [0];
+    if (diff === 'normal') return lvl === 0 ? (odd ? [] : [0]) : lvl === 1 ? (busy8 && beat % 4 === 3 ? [0, 0.5] : [0]) : (busy8 && odd ? [0, 0.5] : [0]);
+    // hard
+    if (lvl === 0) return busy8 ? [0, 0.5] : [0];
+    if (lvl === 1) return busy16 && beat % 4 === 3 ? [0, 0.5, 0.75] : [0, 0.5];
+    return busy16 ? (odd ? [0, 0.25, 0.5, 0.75] : [0, 0.5]) : [0, 0.5];
+  };
+  // section plan in 16-beat phrases: calm intro, main, a lift every so often, calm bridge, outro
+  const phrases = Math.ceil(total / 16), plan = [];
+  for (let p = 0; p < phrases; p++) {
+    const f = p / Math.max(1, phrases - 1);
+    plan.push(p === 0 || p === phrases - 1 ? 0 : (f > 0.55 && f < 0.65) ? 0 : (p % 4 === 3 || p % 4 === 0 && p > 3) ? 2 : 1);
+  }
+  const out = [];
+  let prevLane = Math.floor(lanes / 2), prevT = -9, hand = 0, ci = 0;
+  for (let b = 0; b < total; b++) {
+    const p = Math.floor(b / 16), lvl = plan[p], inPh = b % 16;
+    // one hold per phrase on beat 12: long on Easy/Normal, while the other side keeps going on Hard
+    if (inPh === 12 && lvl > 0 && b + 3 < total) {
+      const lane = diff === 'hard' ? (hand ? lanes - 1 : 0) : Math.round(contour[b % contour.length] * (lanes - 1));
+      out.push({ beat: b, lane, len: diff === 'easy' ? 3 : 2, hold: true });
+      if (diff !== 'hard') { b += 2; prevLane = lane; prevT = b; continue; }
+    }
+    for (const sub of pattern(lvl, b)) {
+      const t = b + sub;
+      const c = contour[ci++ % contour.length];
+      let lane = Math.min(lanes - 1, Math.floor(c * lanes));
+      const fast = t - prevT < 0.75;
+      if (fast && lane === prevLane) lane = (lane + (c > 0.5 ? -1 : 1) + lanes) % lanes;    // no fast same-lane repeats
+      if (fast && Math.abs(lane - prevLane) > 2) lane = prevLane + Math.sign(lane - prevLane) * 2;
+      // on Hard, keep fast runs alternating thumbs (left half / right half)
+      if (diff === 'hard' && t - prevT <= 0.5) { const want = prevLane < lanes / 2 ? 1 : 0; if ((lane < lanes / 2 ? 0 : 1) !== want) lane = want ? lanes - 1 - (lane % 2) : lane % 2; }
+      out.push({ beat: t, lane, len: 0 });
+      prevLane = lane; prevT = t; hand = lane < lanes / 2 ? 0 : 1;
+    }
+    // a chord to mark each lift phrase
+    if (lvl === 2 && inPh === 0 && L.chord) out.push({ beat: b, lane: (prevLane + Math.floor(lanes / 2)) % lanes, len: 0 });
+  }
+  // nothing may land on a lane that is being held
+  out.sort((a, b) => a.beat - b.beat);
+  const busy = new Array(8).fill(-1), res = [];
+  const halfBusy = [-1, -1], half = l => l < lanes / 2 ? 0 : 1;
+  for (const n of out) { if (n.beat <= busy[n.lane]) continue; if (lanes === 4 && !n.len && n.beat > halfBusy[half(n.lane)] - n.len && n.beat <= halfBusy[half(n.lane)]) continue; if (n.len && lanes === 4) halfBusy[half(n.lane)] = n.beat + n.len + 0.25; if (res.some(m => m.beat === n.beat && m.lane === n.lane)) continue; if (n.len) busy[n.lane] = n.beat + n.len + 0.25; const last = res[res.length - 1];
+    if (last && !n.len && n.beat - last.beat > 0 && n.beat - last.beat < 0.75 && n.lane === last.lane) { const alt = [n.lane + 1, n.lane - 1].find(l => l >= 0 && l < lanes && n.beat > busy[l]); if (alt === undefined) continue; n.lane = alt; }
+    res.push({ beat: n.beat, lane: n.lane, len: n.len }); }
+  return res;
 }
 
 window.LLAnalysis = { decode, analyze, analyzeSamples, chart, stretch, LEVELS, SR };
