@@ -1,7 +1,7 @@
 {
   "name": "Liked Lanes",
   "short_name": "Liked Lanes",
-  "description": "A rhythm tapping game built from your liked Spotify songs.",
+  "description": "A rhythm tapping game built from your own music files.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

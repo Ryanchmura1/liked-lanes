@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Liked Lanes</title>
-<meta name="description" content="A four-lane rhythm tapping game whose levels are built from your recently liked Spotify songs.">
+<meta name="description" content="A thumb-tapping rhythm game whose levels are built from your own music files.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -15,98 +15,58 @@
 <link rel="icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Inter:wght@400;600&family=VT323&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=17">
+<link rel="stylesheet" href="style.css?v=18">
 </head>
 <body>
 <div id="bg"></div>
 
-<!-- Setup: connect Spotify -->
-<section id="setup" class="screen">
-  <div class="wrap">
-    <div class="toprow"><span></span><button id="gearBtn2" class="icon" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></div>
-    <h1 class="logo">Liked Lanes</h1>
-    <p class="lead">A thumb-tapping rhythm game built from the songs you've liked on Spotify. Every level is made by listening to the real song.</p>
-
-    <div class="card spotify-only">
-      <label for="clientId">Spotify Client ID</label>
-      <input id="clientId" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="32 characters from developer.spotify.com">
-      <p class="small">In your Spotify developer app, add this exact Redirect URI:</p>
-      <div class="row">
-        <code id="redirectUri"></code>
-        <button id="copyRedirect" class="ghost">Copy</button>
-      </div>
-      <button id="connectBtn" class="primary">Connect Spotify</button>
-      <div id="pasteRow" class="hidden">
-        <p class="small">Already signed in on Safari? This home-screen app keeps its own storage. Copy your sign-in from Safari's Settings, then:</p>
-        <button id="pasteSignin" class="ghost wide">Paste sign-in from Safari</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <label for="manualName">Tap-along mode (no sign-in)</label>
-      <p class="small">Play any song in Spotify, come back, and tap along to build a level on the spot. Type the song name to get the same level every time.</p>
-      <input id="manualName" type="text" autocomplete="off" placeholder="Song name (optional)">
-      <button id="manualBtn" class="primary">Play along with my song</button>
-    </div>
-    <button id="demoBtn" class="ghost wide">Try the built-in demo song</button>
-    <p class="small spotify-only">You sign in once; this phone remembers you. Full-song mode needs Spotify Premium.</p>
-    <p class="small embed-only">Your liked-songs list and automatic playback live in the full version at <a href="https://ryanchmura1.github.io/liked-lanes/" style="color:var(--cyan)">ryanchmura1.github.io/liked-lanes</a>.</p>
-  </div>
-</section>
-
-<!-- Library: liked songs -->
+<!-- Library: your songs -->
 <section id="library" class="screen hidden">
   <header class="libhead">
     <h1 class="logo small-logo">Liked Lanes</h1>
     <button id="gearBtn" class="icon" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
-    <div class="searchrow">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-      <input id="search" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" placeholder="Search Spotify" aria-label="Search Spotify">
-    </div>
-    <div class="seg" id="modeSeg" role="radiogroup" aria-label="Play mode">
-      <button data-m="full">Full song</button>
-      <button data-m="clip">30s clip</button>
-    </div>
-    <div class="seg" id="groupSeg" role="radiogroup" aria-label="Group songs by">
-      <button data-g="recent">Recent</button>
-      <button data-g="genre">Genre</button>
-      <button data-g="tempo">Tempo</button>
+    <div id="libTools" class="hidden">
+      <div class="searchrow">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" placeholder="Search your songs" aria-label="Search your songs">
+      </div>
+      <div class="toolrow">
+        <div class="seg" id="groupSeg" role="radiogroup" aria-label="Sort songs by">
+          <button data-g="recent">Recent</button>
+          <button data-g="artist">Artist</button>
+          <button data-g="tempo">Tempo</button>
+        </div>
+        <button id="addBtn" class="icon addicon" aria-label="Add songs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke-width="2.4"/></svg></button>
+      </div>
     </div>
   </header>
-  <div id="searchBox" class="hidden">
-    <div class="pad row sr"><b id="searchHead">Searching…</b><button id="clearSearch" class="ghost">Clear</button></div>
-    <ul id="searchList" class="tracklist"></ul>
-  </div>
-  <p class="small pad" id="modeNote"></p>
-  <details id="builder" class="card builder full-only">
-    <summary><b>Exact levels</b> <span id="bdCount" class="small">0 of 0</span></summary>
-    <p class="small">Every song gets a level read silently from its preview. For an exact level built from the whole song:</p>
-    <label class="filebtn primary"><input id="fileIn" type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac" multiple>Add from my music files</label>
-    <p id="fileNote" class="small">Silent. Pick songs you own; each is matched to your likes by name and length.</p>
-    <div class="bdlisten hidden">
-      <div class="row bdtop"><b>Or listen with the mic</b><button id="bdToggle" class="ghost small-btn">Start</button></div>
-      <p class="small">Plays each song out loud once on the speaker you pick.</p>
-      <div class="row"><select id="bdDevice" aria-label="Play songs on"></select><button id="bdRefresh" class="ghost" aria-label="Refresh speakers">↻</button></div>
-      <div id="bdLive" class="hidden">
-        <div class="lsprog"><i id="bdBar"></i></div>
-        <div class="row lsrow"><span class="small">Mic</span><div class="lsmeter"><i id="bdMeter"></i></div></div>
-      </div>
-      <p id="bdNow" class="small"></p>
+
+  <div id="empty" class="wrap hidden">
+    <div class="card hero">
+      <div class="heroicon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></div>
+      <h2>Add your songs</h2>
+      <p class="small">Pick music files (MP3, M4A, WAV). Each song becomes a level built from the real audio, silently, right on this device. Your music never leaves it.</p>
+      <button id="addBtn2" class="primary wide">Add songs</button>
+      <button id="folderBtn" class="ghost wide">Add a whole folder</button>
+      <ol id="isPhone" class="steps small">
+        <li>On your Mac, AirDrop the songs to this iPhone, or drop the folder into iCloud Drive.</li>
+        <li>Tap <b>Add songs</b>, open the folder in Files, tap <b>Select</b>, then <b>Select All</b>, then <b>Open</b>.</li>
+      </ol>
+      <p id="isComputer" class="small">Or drag songs or a folder onto this window.</p>
     </div>
-  </details>
-  <p class="small pad" id="libStatus">Loading your likes…</p>
+    <button id="demoBtn" class="ghost wide">Try the built-in demo song</button>
+  </div>
+
+  <p class="small pad" id="libStatus"></p>
   <div class="prepbar hidden" id="prepBar"><i></i></div>
   <ul id="tracks" class="tracklist"></ul>
   <div class="libfoot">
-    <button id="moreBtn" class="ghost wide hidden">Load 20 more songs</button>
+    <button id="editBtn" class="ghost wide">Edit</button>
     <button id="demoBtn2" class="ghost wide">Play the demo song</button>
-    <details class="settings">
-      <summary>Tap-along mode (any song, no Spotify control)</summary>
-      <input id="manualName2" type="text" autocomplete="off" placeholder="Song name (optional)">
-      <button id="manualBtn2" class="primary">Play along with my song</button>
-    </details>
-
   </div>
+  <input id="fileIn" class="hiddenfile" type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.aif,.aiff" multiple>
+  <input id="folderIn" class="hiddenfile" type="file" webkitdirectory multiple>
+  <div class="dropzone"><div>Drop songs to add them</div></div>
 </section>
 
 <!-- Game -->
@@ -117,32 +77,17 @@
     <button id="pauseBtn" class="icon" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12" stroke-width="2.6"/></svg></button>
   </div>
   <div id="progress"><i></i></div>
-  <div id="syncTip" class="synctip hidden"><b>Syncing</b> Tap along with the beat you hear. The notes will slide into place.</div>
   <div id="loading" class="overlay hidden">
     <div class="spinner"></div>
     <h2 id="loadText">Listening to the song…</h2>
-    <p>Finding the beat, the hits and the melody.</p>
-  </div>
-  <div id="countin" class="overlay hidden">
-    <div class="ring" id="ring"></div>
-    <h2 id="countTitle">Tap anywhere on the beat</h2>
-    <p id="countHint">Tap along 6 times once the beat kicks in. The notes lock to your rhythm.</p>
-  </div>
-  <div id="waitDev" class="overlay dim hidden">
-    <div class="card">
-      <h2>Waiting for Spotify</h2>
-      <p class="small">Spotify is asleep on this phone. Tap below to open your song in Spotify, then come straight back. It starts here by itself.</p>
-      <a id="waitLink" class="btn primary" href="spotify:">Open song in Spotify</a>
-      <button id="waitCancel" class="ghost wide">Cancel</button>
-    </div>
+    <p>Getting the notes ready.</p>
   </div>
   <div id="pauseMenu" class="overlay dim hidden">
     <h2>Paused</h2>
     <button id="resumeBtn" class="primary">Resume</button>
-    <button id="resyncBtn" class="ghost">Notes off the beat? Resync</button>
     <button id="restartBtn" class="ghost">Restart</button>
     <button id="finishBtn" class="ghost">End song and see score</button>
-    <button id="quitBtn" class="ghost">Quit to likes</button>
+    <button id="quitBtn" class="ghost">Quit to songs</button>
   </div>
 </section>
 
@@ -158,15 +103,11 @@
     <label for="offset">Timing offset: <b id="offsetVal">0 ms</b></label>
     <input id="offset" type="range" min="-250" max="250" step="5" value="0">
     <p class="small">Raise it if notes feel early, lower it if they feel late. Bluetooth headphones often need about +150.</p>
-    <label class="check"><input id="hitSounds" type="checkbox"> Tap sounds during full songs</label>
-    <label class="check"><input id="learnMic" type="checkbox"> Learn songs while I play</label>
-    <p class="small">While a Spotify song plays from the phone speaker, the mic listens along and saves an exact level, so from the second play every note follows the real song. Nothing is recorded or kept except the notes.</p>
-    <div id="shareRow">
-      <h3>Spotify</h3>
-      <p class="small">You stay signed in on this browser, including after updates. iPhone home-screen apps keep separate storage: copy your sign-in here in Safari and paste it there once.</p>
-      <button id="copySignin" class="ghost wide">Copy sign-in for the home-screen app</button>
-      <button id="logoutBtn" class="ghost wide">Disconnect Spotify</button>
-    </div>
+    <label class="check"><input id="hitSounds" type="checkbox"> Tap sounds</label>
+    <h3>Your songs</h3>
+    <p class="small" id="storeNote"></p>
+    <button id="rebuildBtn" class="ghost wide">Rebuild all levels</button>
+    <button id="clearBtn" class="ghost wide">Remove all songs</button>
   </div>
 </section>
 
@@ -179,8 +120,7 @@
     <div class="stats" id="resStats"></div>
     <p id="resBest" class="small"></p>
     <button id="againBtn" class="primary">Play again</button>
-    <button id="backBtn" class="ghost">Back to likes</button>
-    <button id="relisten" class="ghost wide full-only">Remove this exact level</button>
+    <button id="backBtn" class="ghost">Back to songs</button>
   </div>
 </section>
 
@@ -189,13 +129,12 @@
   <div class="card">
     <h2 id="dlgTitle"></h2>
     <p id="dlgText"></p>
-    <a id="dlgLink" class="btn primary hidden" href="spotify:">Open Spotify</a>
     <button id="dlgOk" class="primary">OK</button>
   </div>
 </div>
 
-<script src="analysis.js?v=17"></script>
-<script src="render.js?v=17"></script>
-<script src="app.js?v=17"></script>
+<script src="analysis.js?v=18"></script>
+<script src="render.js?v=18"></script>
+<script src="app.js?v=18"></script>
 </body>
 </html>
