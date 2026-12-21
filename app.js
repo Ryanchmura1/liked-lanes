@@ -18,7 +18,9 @@ const store = {
 const EMBED = !!window.LL_EMBED;
 const REDIRECT = location.origin + location.pathname.replace(/index\.html$/, '');
 const SCOPES = 'user-library-read user-read-playback-state user-modify-playback-state user-read-currently-playing';
-const settings = { offset: store.get('offset', 0), hitSounds: store.get('hitSounds', false), theme: store.get('theme', 'neon'), skin: store.get('skin', 'glow') };
+const settings = { offset: store.get('offset', 0), hitSounds: store.get('hitSounds', false), theme: store.get('theme', 'neon'), skin: store.get('skin', 'depth') };
+// the 3D stage became the default look in v11: switch everyone over once
+if (!store.get('stage3d', false)) { settings.skin = 'depth'; store.set('skin', 'depth'); store.set('stage3d', true); }
 const DIFF = {
   easy:   { approach: 1500, label: 'Easy',   lanes: 3 },
   normal: { approach: 1250, label: 'Normal', lanes: 3 },
@@ -34,7 +36,7 @@ const THEMES = {
   matrix: { name: 'Mono green', colors: ['#b6ffd0', '#5cf08f', '#22b35e', '#8dffb4'], ink: '#7dffa8' },
   amber:  { name: 'Mono amber', colors: ['#ffe0a3', '#ffbe55', '#e08a1e', '#ffd27a'], ink: '#ffb347' },
 };
-const SKINS = { glow: 'Glow', depth: 'Depth 3D', lcd: 'Pocket LCD' };
+const SKINS = { depth: 'Stage 3D', glow: 'Glow', lcd: 'Pocket LCD' };
 const theme = () => THEMES[settings.theme] || THEMES.neon;
 const WIN = { perfect: 45, great: 90, good: 140 };   // ms either side
 const PTS = { perfect: 300, great: 200, good: 100 };
@@ -465,6 +467,21 @@ class Game {
       catch (e) { $('loading').classList.add('hidden'); await dialog('Couldn\'t build this level', 'No preview of this song was found to read. Add it from your music files, or use Listen to build it.'); return quit(); }
       $('loading').classList.add('hidden');
       if (this.state === 'done') return;
+      // straight into the song: the tempo is known; where the beat falls is learned
+      // from the first few notes you hit, so there is no tapping screen
+      const an = this.auto, P = an.period;
+      this.period = P; this.phase = 0; this.bpm = an.bpm; this.energy = null; this.duration = this.track.duration_ms;
+      const first = Math.ceil((this.cfg.approach + 1200) / P), warm = 12, end = Math.floor((this.duration - 2500) / P);
+      const warmNotes = []; for (let b = first; b < first + warm; b++) warmNotes.push({ beat: b, lane: [1, 0, 1, 2, 1, 2, 1, 0][(b - first) % 8] % this.lanes, len: 0 });
+      const rest = LLAnalysis.stretch(an, this.diff, this.duration, this.lanes).filter(n => n.beat >= first + warm + 1 && n.beat + n.len < end);
+      this.notes = [...warmNotes, ...rest].map(n => ({ time: n.beat * P, len: n.len * P, lane: n.lane, state: 0 }));
+      this.total = this.notes.length;
+      this.clock = new SpotifyClock(this.track, true);
+      if (this.sounds) { setAudioSession('ambient'); audioCtx(); }
+      this.startSync();
+      const ok = await this.clock.start(); if (!ok) return quit();
+      this.state = 'play';
+      return;
     }
     // beat-only modes need the tap-along lock
     this.clock = this.mode === 'tap' ? new ManualClock() : new SpotifyClock(this.track);
@@ -480,6 +497,20 @@ class Game {
     const ok = await this.clock.start(); if (!ok) return quit();
     $('countTitle').textContent = 'Tap anywhere on the beat';
     this.state = 'countin';
+  }
+  // auto-sync: the first hits measure how far the beat grid is from the music
+  startSync() { this.syncing = true; this.syncErr = []; $('syncTip').classList.remove('hidden'); }
+  syncHit(err) {
+    const P = this.period; this.syncErr.push(err);
+    const e = this.syncErr.slice(-4);
+    if (e.length < 3) return;
+    // circular mean so -P/2 and +P/2 count as close
+    const ang = e.map(x => x / P * 2 * Math.PI), sx = ang.reduce((a, v) => a + Math.cos(v), 0), sy = ang.reduce((a, v) => a + Math.sin(v), 0);
+    const R = Math.hypot(sx, sy) / e.length;
+    if (R < 0.85) return;                       // taps not consistent yet
+    this.correction += Math.atan2(sy, sx) / (2 * Math.PI) * P;
+    this.syncing = false; $('syncTip').classList.add('hidden');
+    this.judge = { text: 'synced', sub: '', at: performance.now(), lane: -1 };
   }
   t() { return this.clock ? this.clock.now() - settings.offset : -LEAD_IN; }
   noteTime(n) { return n.time + this.correction; }
@@ -529,6 +560,17 @@ class Game {
     if (this.state === 'countin') { this.countTap(performance.now()); return; }
     if (this.state !== 'play') return;
     const now = this.t();
+    if (this.syncing) {
+      let best = null, bd = 1e9;
+      for (const n of this.notes) { if (n.state || n.lane !== lane) continue; const d = now - this.noteTime(n); if (d < -this.period * 0.5) break; if (Math.abs(d) < bd) { bd = Math.abs(d); best = n; } }
+      if (!best || bd > this.period * 0.5) return;
+      const err = now - this.noteTime(best);
+      best.state = 2;
+      if (bd <= WIN.good) this.award(bd <= WIN.perfect ? 'perfect' : bd <= WIN.great ? 'great' : 'good', lane, '');
+      else this.rings.push({ lane, at: performance.now(), j: 'good' });
+      this.syncHit(err);
+      return;
+    }
     let best = null, bd = 1e9;
     for (const n of this.notes) {
       if (n.state || n.lane !== lane) continue;
@@ -572,12 +614,13 @@ class Game {
   async resume() { $('pauseMenu').classList.add('hidden'); if (this.clock) await this.clock.resume(); this.state = this.prevState; }
   async finish() {
     if (this.state === 'done') return;
+    $('syncTip').classList.add('hidden');
     this.state = 'done';
     cancelAnimationFrame(this.raf);
     if (this.clock) await this.clock.stop(true);
     showResults(this);
   }
-  destroy(pauseSpotify = true) { this.state = 'done'; cancelAnimationFrame(this.raf); if (this.clock) this.clock.stop(pauseSpotify); $('loading').classList.add('hidden'); }
+  destroy(pauseSpotify = true) { $('syncTip').classList.add('hidden'); this.state = 'done'; cancelAnimationFrame(this.raf); if (this.clock) this.clock.stop(pauseSpotify); $('loading').classList.add('hidden'); }
 
   frame = () => {
     if (this.state === 'done') return;
@@ -587,6 +630,7 @@ class Game {
       for (const n of this.notes) {
         const tt = this.noteTime(n);
         if (tt - now > WIN.good) break;
+        if (this.syncing) { if (n.state === 0 && now - tt > this.period * 0.5) { n.state = 2; this.total--; n.skip = true; } continue; }
         if (n.state === 0 && now - tt > WIN.good) { n.state = 2; this.breakCombo(); }
         if (n.state === 1 && now >= tt + n.len) { n.state = 2; this.score += 100 * this.mult; this.combo++; this.maxCombo = Math.max(this.maxCombo, this.combo); this.rings.push({ lane: n.lane, at: performance.now(), j: 'perfect' }); }
       }
@@ -1091,6 +1135,7 @@ $('search').addEventListener('input', e => { clearTimeout(searchTimer); const v 
 $('search').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(searchTimer); runSearch(e.target.value); e.target.blur(); } });
 $('clearSearch').onclick = () => { $('search').value = ''; runSearch(''); };
 $('pauseBtn').onclick = () => game && game.pause();
+$('resyncBtn').onclick = () => { if (!game) return; game.startSync(); game.resume(); };
 $('resumeBtn').onclick = () => game && game.resume();
 $('restartBtn').onclick = () => { $('pauseMenu').classList.add('hidden'); if (lastPlayed) play(lastPlayed, diff, lastMode); };
 $('quitBtn').onclick = quit;
@@ -1152,7 +1197,7 @@ renderSegs();
 
 // Pick up new versions by itself: Safari and home-screen apps can hold on to
 // an old page, so compare with version.json and reload onto a fresh URL.
-const VERSION = 10;
+const VERSION = 11;
 async function checkVersion() {
   if (EMBED || (game && game.state !== 'done')) return;
   try {

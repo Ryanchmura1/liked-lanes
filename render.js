@@ -42,7 +42,7 @@ function stepFx(gm) {
   gm.fx = gm.fx.filter(f => f.life > 0);
   return pn;
 }
-const JCOL = { perfect: '#fff27a', great: '#7fe9ff', good: '#c9a8ff', miss: '#ff5a6e' };
+const JCOL = { synced: '#7dffb0', perfect: '#fff27a', great: '#7fe9ff', good: '#c9a8ff', miss: '#ff5a6e' };
 
 function texts(ctx, g, gm, now, font, mono) {
   const pn = performance.now(), jd = gm.judge, age = jd ? pn - jd.at : 9e9, W = g.W, H = g.H;
@@ -126,83 +126,132 @@ function drawGlow(ctx, g, gm, now, C) {
 
 /* ---------------- depth (3D highway) ---------------- */
 function drawDepth(ctx, g, gm, now, C) {
-  const A = gm.cfg.approach, { beat, energy } = pulse(gm, now), W = g.W, H = g.H;
-  const vpY = H * 0.06, K = 2.6, bottomHalf = g.laneW * g.lanes / 2 * 1.04;
-  // z: 0 at the hit line, 1 at the far end; perspective y and scale
+  // A stage highway in 3D: a thick glossy board running to the horizon, glowing
+  // rails, beat bars rushing at you, chunky puck notes and sunken strike buttons.
+  const A = gm.cfg.approach, { beat, energy } = pulse(gm, now), W = g.W, H = g.H, pn = performance.now();
+  const vpY = H * 0.07, K = 2.8, bottomHalf = g.laneW * g.lanes / 2 * 1.06;
   const P = z => { const d = 1 + K * z, s = 1 / d, s1 = 1 / (1 + K); const y = vpY + (g.hitY - vpY) * (s - s1 * 0.85) / (1 - s1 * 0.85); return { y, s: (y - vpY) / (g.hitY - vpY) }; };
-  const X = (lanePos, s) => W / 2 + (lanePos / g.lanes - 0.5) * 2 * bottomHalf * s;   // lanePos in lanes (0..lanes)
-  // stage: horizon glow and light beams that swell with the music
-  const hz = ctx.createRadialGradient(W / 2, vpY + 20, 5, W / 2, vpY + 20, W * 0.9);
-  hz.addColorStop(0, hexA(C[0], 0.35 + 0.35 * energy)); hz.addColorStop(0.35, hexA(C[C.length - 1], 0.12 + 0.1 * energy)); hz.addColorStop(1, 'rgba(0,0,0,0)');
+  const X = (lp, s) => W / 2 + (lp / g.lanes - 0.5) * 2 * bottomHalf * s;
+  const quad = (x1, y1, x2, y2, x3, y3, x4, y4) => { ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3); ctx.lineTo(x4, y4); ctx.closePath(); };
+  // sky: deep gradient, horizon bloom, sweeping stage lights
+  const sky = ctx.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, '#05040c'); sky.addColorStop(0.5, '#0b0818'); sky.addColorStop(1, '#030308');
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+  const hz = ctx.createRadialGradient(W / 2, vpY + 30, 4, W / 2, vpY + 30, W * 0.95);
+  hz.addColorStop(0, hexA(C[0], 0.45 + 0.35 * energy + 0.1 * beat)); hz.addColorStop(0.3, hexA(C[C.length - 1], 0.16 + 0.12 * energy)); hz.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = hz; ctx.fillRect(0, 0, W, H);
-  for (let i = 0; i < 4; i++) {
-    const a = -0.9 + i * 0.6 + Math.sin(performance.now() / 1800 + i) * 0.15;
-    ctx.save(); ctx.translate(W / 2, vpY); ctx.rotate(a);
-    const lb = ctx.createLinearGradient(0, 0, 0, H); lb.addColorStop(0, hexA(C[i % C.length], 0.18 * (0.4 + energy))); lb.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = lb; ctx.beginPath(); ctx.moveTo(-6, 0); ctx.lineTo(6, 0); ctx.lineTo(90, H); ctx.lineTo(-90, H); ctx.fill(); ctx.restore();
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 6; i++) {
+    const side = i % 2 ? 1 : -1, a = side * (0.35 + (i >> 1) * 0.28) + Math.sin(pn / 2100 + i * 1.7) * 0.18;
+    ctx.save(); ctx.translate(W / 2 + side * W * 0.42, -10); ctx.rotate(a);
+    const lb = ctx.createLinearGradient(0, 0, 0, H * 0.9); lb.addColorStop(0, hexA(C[i % C.length], 0.22 * (0.35 + energy))); lb.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = lb; ctx.beginPath(); ctx.moveTo(-3, 0); ctx.lineTo(3, 0); ctx.lineTo(70, H * 0.9); ctx.lineTo(-70, H * 0.9); ctx.fill(); ctx.restore();
   }
-  // road surface
-  const far = P(1.12), near = { y: H, s: (H - vpY) / (g.hitY - vpY) };
-  ctx.beginPath(); ctx.moveTo(X(0, far.s), far.y); ctx.lineTo(X(g.lanes, far.s), far.y); ctx.lineTo(X(g.lanes, near.s), near.y); ctx.lineTo(X(0, near.s), near.y); ctx.closePath();
-  const road = ctx.createLinearGradient(0, far.y, 0, H); road.addColorStop(0, 'rgba(10,10,22,0.2)'); road.addColorStop(0.6, 'rgba(14,12,30,0.92)'); road.addColorStop(1, 'rgba(6,6,14,0.98)');
+  ctx.restore();
+  // the board: side walls give it thickness, then the top surface
+  const far = P(1.15), near = { y: H + 20, s: (H + 20 - vpY) / (g.hitY - vpY) }, th = 26;
+  for (const side of [0, g.lanes]) {
+    const dir = side ? 1 : -1;
+    quad(X(side, far.s), far.y, X(side, near.s), near.y, X(side, near.s) + dir * 6, near.y + th, X(side, far.s) + dir * 1, far.y + 2);
+    const wg = ctx.createLinearGradient(0, far.y, 0, H); wg.addColorStop(0, 'rgba(20,18,36,0)'); wg.addColorStop(1, shade(C[side ? g.lanes - 1 : 0], -0.7)); ctx.fillStyle = wg; ctx.fill();
+  }
+  quad(X(0, far.s), far.y, X(g.lanes, far.s), far.y, X(g.lanes, near.s), near.y, X(0, near.s), near.y);
+  const road = ctx.createLinearGradient(0, far.y, 0, H); road.addColorStop(0, 'rgba(18,16,34,0)'); road.addColorStop(0.18, 'rgba(18,16,34,0.85)'); road.addColorStop(0.75, '#141226'); road.addColorStop(1, '#0a0916');
   ctx.fillStyle = road; ctx.fill();
-  // held-lane light on the road
-  for (let l = 0; l < g.lanes; l++) if (gm.pressed[l]) {
-    const a = P(0.7);
-    ctx.beginPath(); ctx.moveTo(X(l, a.s), a.y); ctx.lineTo(X(l + 1, a.s), a.y); ctx.lineTo(X(l + 1, 1), g.hitY); ctx.lineTo(X(l, 1), g.hitY); ctx.closePath();
-    const lg = ctx.createLinearGradient(0, a.y, 0, g.hitY); lg.addColorStop(0, 'rgba(0,0,0,0)'); lg.addColorStop(1, hexA(C[l], 0.35)); ctx.fillStyle = lg; ctx.fill();
+  // alternating lane tint + a glossy centre sheen
+  for (let l = 0; l < g.lanes; l++) {
+    const a = P(1.1), held = gm.pressed[l];
+    quad(X(l, a.s), a.y, X(l + 1, a.s), a.y, X(l + 1, near.s), near.y, X(l, near.s), near.y);
+    const lg = ctx.createLinearGradient(0, a.y, 0, H);
+    lg.addColorStop(0, 'rgba(0,0,0,0)'); lg.addColorStop(1, held ? hexA(C[l], 0.42) : hexA(C[l], l % 2 ? 0.07 : 0.04));
+    ctx.fillStyle = lg; ctx.fill();
   }
-  // rails and lane lines
-  for (let i = 0; i <= g.lanes; i++) {
-    const edge = i === 0 || i === g.lanes;
-    ctx.strokeStyle = edge ? hexA(C[i === 0 ? 0 : g.lanes - 1], 0.8) : 'rgba(255,255,255,0.10)'; ctx.lineWidth = edge ? 3 : 1;
-    if (edge) { ctx.save(); ctx.shadowColor = C[i === 0 ? 0 : g.lanes - 1]; ctx.shadowBlur = 12; }
-    ctx.beginPath(); ctx.moveTo(X(i, far.s), far.y); ctx.lineTo(X(i, near.s), near.y); ctx.stroke();
-    if (edge) ctx.restore();
-  }
+  const sheen = ctx.createLinearGradient(X(0, 1), 0, X(g.lanes, 1), 0); sheen.addColorStop(0, 'rgba(255,255,255,0)'); sheen.addColorStop(0.5, 'rgba(255,255,255,0.05)'); sheen.addColorStop(1, 'rgba(255,255,255,0)');
+  quad(X(0, far.s), far.y, X(g.lanes, far.s), far.y, X(g.lanes, near.s), near.y, X(0, near.s), near.y); ctx.fillStyle = sheen; ctx.fill();
   // beat bars rushing toward you
   if (gm.period && gm.state !== 'countin') {
-    const b0 = Math.ceil((now - gm.phase) / gm.period), b1 = Math.floor((now + A * 1.1 - gm.phase) / gm.period);
-    for (let b = b0; b <= b1; b++) { const q = P((gm.phase + b * gm.period - now) / A); ctx.fillStyle = `rgba(255,255,255,${(b % 4 === 0 ? 0.16 : 0.05) * Math.min(1, q.s * 1.5)})`; ctx.fillRect(X(0, q.s), q.y, X(g.lanes, q.s) - X(0, q.s), Math.max(1, (b % 4 === 0 ? 3 : 1.5) * q.s)); }
+    const b0 = Math.ceil((now - gm.phase) / gm.period), b1 = Math.floor((now + A * 1.15 - gm.phase) / gm.period);
+    for (let b = b0; b <= b1; b++) {
+      const q = P((gm.phase + b * gm.period - now) / A), bar = b % 4 === 0, f = Math.min(1, q.s * 1.4);
+      ctx.fillStyle = `rgba(255,255,255,${(bar ? 0.2 : 0.06) * f})`;
+      ctx.fillRect(X(0, q.s), q.y, X(g.lanes, q.s) - X(0, q.s), Math.max(1, (bar ? 3.5 : 1.5) * q.s));
+    }
   }
-  // pads: 3D discs
+  // lane dividers and glowing rails
+  for (let i = 1; i < g.lanes; i++) { ctx.strokeStyle = 'rgba(255,255,255,0.09)'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(X(i, far.s), far.y); ctx.lineTo(X(i, near.s), near.y); ctx.stroke(); }
+  for (const side of [0, g.lanes]) {
+    const c = C[side ? g.lanes - 1 : 0];
+    ctx.save(); ctx.shadowColor = c; ctx.shadowBlur = 16 + 14 * beat;
+    const rg = ctx.createLinearGradient(0, far.y, 0, H); rg.addColorStop(0, hexA(c, 0)); rg.addColorStop(0.3, hexA(c, 0.85)); rg.addColorStop(1, c);
+    ctx.strokeStyle = rg; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(X(side, far.s), far.y); ctx.lineTo(X(side, near.s), near.y); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 1.2; ctx.stroke(); ctx.restore();
+  }
+  // strike bar
+  ctx.save(); ctx.shadowColor = '#fff'; ctx.shadowBlur = 10 + 12 * beat;
+  ctx.fillStyle = `rgba(255,255,255,${0.35 + 0.3 * beat})`; ctx.fillRect(X(0, 1), g.hitY - 1.5, X(g.lanes, 1) - X(0, 1), 3); ctx.restore();
+  // strike buttons: a metal ring with a coloured cap that sinks and lights when pressed
   for (let l = 0; l < g.lanes; l++) {
-    const x = X(l + 0.5, 1), held = gm.pressed[l], rx = g.padR * (1 + 0.05 * beat), ry = rx * 0.42, press = held ? 3 : 0;
-    ctx.fillStyle = shade(C[l], -0.65); ctx.beginPath(); ctx.ellipse(x, g.hitY + 8, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
-    const tg = ctx.createLinearGradient(0, g.hitY - ry, 0, g.hitY + ry); tg.addColorStop(0, held ? shade(C[l], 0.3) : 'rgba(255,255,255,0.18)'); tg.addColorStop(1, held ? C[l] : 'rgba(255,255,255,0.04)');
-    ctx.fillStyle = tg; ctx.beginPath(); ctx.ellipse(x, g.hitY + press, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.save(); ctx.shadowColor = C[l]; ctx.shadowBlur = held ? 28 : 8 + 10 * beat; ctx.strokeStyle = C[l]; ctx.lineWidth = 3; ctx.beginPath(); ctx.ellipse(x, g.hitY + press, rx, ry, 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+    const x = X(l + 0.5, 1), held = gm.pressed[l], rx = Math.min(g.padR * 1.05, g.laneW * 0.44), ry = rx * 0.45, since = pn - gm.pressAt[l], sink = held ? 5 : 0;
+    ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.beginPath(); ctx.ellipse(x, g.hitY + 14, rx * 1.05, ry * 1.05, 0, 0, Math.PI * 2); ctx.fill();
+    const ring = ctx.createLinearGradient(0, g.hitY - ry, 0, g.hitY + ry + 10); ring.addColorStop(0, '#5a5870'); ring.addColorStop(0.5, '#23222f'); ring.addColorStop(1, '#0c0c12');
+    ctx.fillStyle = ring; ctx.beginPath(); ctx.ellipse(x, g.hitY + 8, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(x, g.hitY, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
+    const cr = rx * 0.78, cry = ry * 0.78;
+    ctx.fillStyle = shade(C[l], -0.6); ctx.beginPath(); ctx.ellipse(x, g.hitY + 6, cr, cry, 0, 0, Math.PI * 2); ctx.fill();
+    const cap = ctx.createRadialGradient(x - cr * 0.3, g.hitY - cry * 0.6 + sink, 1, x, g.hitY + sink, cr);
+    cap.addColorStop(0, held ? '#fff' : shade(C[l], 0.35)); cap.addColorStop(0.45, held ? shade(C[l], 0.3) : C[l]); cap.addColorStop(1, shade(C[l], held ? -0.1 : -0.45));
+    ctx.save(); ctx.shadowColor = C[l]; ctx.shadowBlur = held ? 34 : 8 + 12 * beat;
+    ctx.fillStyle = cap; ctx.beginPath(); ctx.ellipse(x, g.hitY + sink - 2, cr, cry, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.ellipse(x, g.hitY - 1, rx - 1, ry - 1, 0, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
+    if (since < 220) {   // light column shooting up the lane
+      const k = 1 - since / 220, top = P(0.55);
+      quad(X(l + 0.1, top.s), top.y, X(l + 0.9, top.s), top.y, X(l + 0.95, 1), g.hitY, X(l + 0.05, 1), g.hitY);
+      const cg = ctx.createLinearGradient(0, top.y, 0, g.hitY); cg.addColorStop(0, 'rgba(0,0,0,0)'); cg.addColorStop(1, hexA(C[l], 0.55 * k));
+      ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = cg; ctx.fill(); ctx.restore();
+    }
   }
-  // gems
+  // notes: chunky pucks with a coloured cap, white core and a lit edge
   const vis = visibleNotes(gm, now, A);
   for (let i = vis.length - 1; i >= 0; i--) {
     const n = vis[i], tt = gm.noteTime(n), c = C[n.lane];
     if (n.len) {
-      const za = n.state === 1 ? 0 : Math.max(-0.05, (tt - now) / A), zb = Math.min(1.1, (tt + n.len - now) / A);
+      const za = n.state === 1 ? 0 : Math.max(-0.05, (tt - now) / A), zb = Math.min(1.12, (tt + n.len - now) / A);
       if (zb > za) {
-        const a = P(za), b = P(zb), w = 0.17;
-        ctx.beginPath(); ctx.moveTo(X(n.lane + 0.5 - w, a.s), a.y); ctx.lineTo(X(n.lane + 0.5 + w, a.s), a.y); ctx.lineTo(X(n.lane + 0.5 + w, b.s), b.y); ctx.lineTo(X(n.lane + 0.5 - w, b.s), b.y); ctx.closePath();
-        const tg = ctx.createLinearGradient(0, b.y, 0, a.y); tg.addColorStop(0, hexA(c, 0.25)); tg.addColorStop(1, hexA(c, n.state === 1 ? 0.95 : 0.7));
-        ctx.save(); ctx.shadowColor = c; ctx.shadowBlur = 14; ctx.fillStyle = tg; ctx.fill(); ctx.restore();
+        const a = P(za), b = P(zb), w = 0.13, wob = n.state === 1 ? Math.sin(pn / 40) * 0.02 : 0;
+        quad(X(n.lane + 0.5 - w + wob, a.s), a.y, X(n.lane + 0.5 + w + wob, a.s), a.y, X(n.lane + 0.5 + w, b.s), b.y, X(n.lane + 0.5 - w, b.s), b.y);
+        const tg = ctx.createLinearGradient(0, b.y, 0, a.y); tg.addColorStop(0, hexA(c, 0.2)); tg.addColorStop(1, hexA(c, n.state === 1 ? 1 : 0.75));
+        ctx.save(); ctx.shadowColor = c; ctx.shadowBlur = n.state === 1 ? 24 : 12; ctx.fillStyle = tg; ctx.fill(); ctx.restore();
       }
       if (n.state === 1) continue;
     }
     const z = (tt - now) / A; if (z < -0.12) continue;
-    const q = P(z), x = X(n.lane + 0.5, q.s), r = g.padR * 0.8 * q.s, lift = r * 0.55;
-    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.ellipse(x, q.y, r * 0.95, r * 0.35, 0, 0, Math.PI * 2); ctx.fill();
-    // a faceted gem: body, top facet, rim light
-    const cy = q.y - lift;
-    const body = ctx.createLinearGradient(0, cy - r, 0, cy + r * 0.6); body.addColorStop(0, shade(c, 0.45)); body.addColorStop(0.5, c); body.addColorStop(1, shade(c, -0.55));
-    ctx.save(); ctx.shadowColor = c; ctx.shadowBlur = 18 * q.s;
-    ctx.fillStyle = body; ctx.beginPath(); ctx.moveTo(x, cy - r); ctx.lineTo(x + r, cy - r * 0.15); ctx.lineTo(x + r * 0.6, cy + r * 0.55); ctx.lineTo(x - r * 0.6, cy + r * 0.55); ctx.lineTo(x - r, cy - r * 0.15); ctx.closePath(); ctx.fill(); ctx.restore();
-    ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.beginPath(); ctx.moveTo(x, cy - r); ctx.lineTo(x + r * 0.5, cy - r * 0.15); ctx.lineTo(x, cy + r * 0.1); ctx.lineTo(x - r * 0.5, cy - r * 0.15); ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x - r, cy - r * 0.15); ctx.lineTo(x + r, cy - r * 0.15); ctx.stroke();
+    const q = P(z), x = X(n.lane + 0.5, q.s), rx = g.padR * 0.92 * q.s, ry = rx * 0.45, hgt = rx * 0.32, fog = Math.min(1, q.s * 1.6);
+    ctx.globalAlpha = fog;
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.beginPath(); ctx.ellipse(x, q.y + hgt * 0.6, rx * 1.05, ry * 1.1, 0, 0, Math.PI * 2); ctx.fill();
+    // side wall
+    const side = ctx.createLinearGradient(x - rx, 0, x + rx, 0); side.addColorStop(0, shade(c, -0.75)); side.addColorStop(0.45, shade(c, -0.25)); side.addColorStop(1, shade(c, -0.8));
+    ctx.fillStyle = side; ctx.beginPath(); ctx.ellipse(x, q.y, rx, ry, 0, 0, Math.PI); ctx.lineTo(x - rx, q.y - hgt); ctx.ellipse(x, q.y - hgt, rx, ry, 0, Math.PI, 0, true); ctx.closePath(); ctx.fill();
+    // cap
+    ctx.save(); ctx.shadowColor = c; ctx.shadowBlur = 16 * q.s;
+    const capg = ctx.createRadialGradient(x - rx * 0.3, q.y - hgt - ry * 0.5, 1, x, q.y - hgt, rx);
+    capg.addColorStop(0, shade(c, 0.55)); capg.addColorStop(0.55, c); capg.addColorStop(1, shade(c, -0.3));
+    ctx.fillStyle = capg; ctx.beginPath(); ctx.ellipse(x, q.y - hgt, rx, ry, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    ctx.fillStyle = 'rgba(255,255,255,0.92)'; ctx.beginPath(); ctx.ellipse(x, q.y - hgt, rx * 0.34, ry * 0.34, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = Math.max(1, 1.5 * q.s); ctx.beginPath(); ctx.ellipse(x, q.y - hgt, rx * 0.96, ry * 0.92, 0, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
+    ctx.globalAlpha = 1;
   }
-  const pn = stepFx(gm);
-  for (const rg of gm.rings) { const k = (pn - rg.at) / 380, x = X(rg.lane + 0.5, 1); ctx.globalAlpha = 1 - k; ctx.lineWidth = 3; ctx.strokeStyle = rg.j === 'perfect' ? '#fff' : C[rg.lane]; ctx.beginPath(); ctx.ellipse(x, g.hitY, g.padR * (1 + k), g.padR * 0.42 * (1 + k), 0, 0, Math.PI * 2); ctx.stroke();
-    ctx.fillStyle = hexA(C[rg.lane], 0.35 * (1 - k)); ctx.fillRect(x - g.laneW * 0.35, g.hitY - 160 * (1 - k * 0.3), g.laneW * 0.7, 160 * (1 - k * 0.3)); }
-  for (const f of gm.fx) { ctx.globalAlpha = Math.max(0, f.life); ctx.fillStyle = C[f.lane] || '#fff'; ctx.fillRect(X(f.lane + 0.5, 1) + f.x * 1.2, g.hitY + f.y * 1.4 - 10, 3, 3); }
-  ctx.globalAlpha = 1;
+  // sparks and rings
+  stepFx(gm);
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (const rg of gm.rings) { const k = (pn - rg.at) / 380, x = X(rg.lane + 0.5, 1), rx = g.padR * (1.05 + k * 0.9); ctx.globalAlpha = 1 - k; ctx.lineWidth = 4 * (1 - k) + 1; ctx.strokeStyle = rg.j === 'perfect' ? '#fff' : C[rg.lane]; ctx.beginPath(); ctx.ellipse(x, g.hitY, rx, rx * 0.45, 0, 0, Math.PI * 2); ctx.stroke(); }
+  for (const f of gm.fx) { ctx.globalAlpha = Math.max(0, f.life); ctx.fillStyle = C[f.lane] || '#fff'; ctx.beginPath(); ctx.arc(X(f.lane + 0.5, 1) + f.x * 1.3, g.hitY + f.y * 1.6, 2.8, 0, Math.PI * 2); ctx.fill(); }
+  ctx.restore(); ctx.globalAlpha = 1;
+  // multiplier gauge under the board
+  if (gm.combo > 0 && gm.state === 'play') {
+    const fill = (gm.combo % 10) / 10, cx = W / 2, cy = Math.min(H - 26, g.hitY + g.padR * 0.45 + 34), r = 15;
+    ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = gm.mult >= 4 ? C[0] : '#fff'; ctx.beginPath(); ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (gm.mult >= 4 ? 1 : fill)); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = '700 13px "Chakra Petch", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('x' + gm.mult, cx, cy + 1); ctx.textBaseline = 'alphabetic';
+  }
   texts(ctx, g, gm, now, '"Chakra Petch", sans-serif');
 }
 

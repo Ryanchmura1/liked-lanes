@@ -15,7 +15,7 @@
 <link rel="icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Inter:wght@400;600&family=VT323&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=10">
+<link rel="stylesheet" href="style.css?v=11">
 </head>
 <body>
 <div id="bg"></div>
@@ -117,6 +117,7 @@
     <button id="pauseBtn" class="icon" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12" stroke-width="2.6"/></svg></button>
   </div>
   <div id="progress"><i></i></div>
+  <div id="syncTip" class="synctip hidden"><b>Syncing</b> Tap along with the beat you hear. The notes will slide into place.</div>
   <div id="loading" class="overlay hidden">
     <div class="spinner"></div>
     <h2 id="loadText">Listening to the song…</h2>
@@ -130,6 +131,7 @@
   <div id="pauseMenu" class="overlay dim hidden">
     <h2>Paused</h2>
     <button id="resumeBtn" class="primary">Resume</button>
+    <button id="resyncBtn" class="ghost">Notes off the beat? Resync</button>
     <button id="restartBtn" class="ghost">Restart</button>
     <button id="finishBtn" class="ghost">End song and see score</button>
     <button id="quitBtn" class="ghost">Quit to likes</button>
@@ -182,8 +184,8 @@
   </div>
 </div>
 
-<script src="analysis.js?v=10"></script>
-<script src="render.js?v=10"></script>
-<script src="app.js?v=10"></script>
+<script src="analysis.js?v=11"></script>
+<script src="render.js?v=11"></script>
+<script src="app.js?v=11"></script>
 </body>
 </html>
