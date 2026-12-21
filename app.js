@@ -133,6 +133,19 @@ async function coverOf(s) {
   coverURL.set(s.id, u); return u;
 }
 
+// Levels built ahead of time for Ryan's own songs (notes only, no audio):
+// a file added on a new device that matches one is ready at once.
+let hosted = null;
+const loadHosted = () => hosted || (hosted = (EMBED ? Promise.resolve(null) : fetch('levels.json?v=' + VERSION_HOSTED).then(r => r.ok ? r.json() : null)).then(j => (j && j.lv === LV ? j.songs : [])).catch(() => []));
+const VERSION_HOSTED = 19;
+const ON_KEYS = ['t', 's', 'low', 'high', 'bright', 'pitch', 'sus'];
+const packLevel = l => ({ ...l, onsets: l.onsets.map(o => ON_KEYS.map(k => o[k])) });
+const unpackLevel = l => ({ ...l, onsets: l.onsets.map(a => Object.fromEntries(ON_KEYS.map((k, i) => [k, a[i]]))) });
+async function hostedFor(s) {
+  const list = await loadHosted();
+  return list.find(h => h.id === s.id) || list.find(h => h.size === s.size && Math.abs(h.size) > 0) || list.find(h => norm(h.title) === norm(s.title) && norm(h.artist) === norm(s.artist)) || null;
+}
+
 const AUDIO_RE = /\.(mp3|m4a|aac|wav|flac|ogg|oga|opus|aif|aiff|caf|mp4)$/i;
 const isAudio = f => (f.type && f.type.startsWith('audio/')) || AUDIO_RE.test(f.name);
 async function addFiles(files) {
@@ -149,6 +162,8 @@ async function addFiles(files) {
     try {
       await idb.set('a:' + id, f);
       if (t.pic) { await idb.set('c:' + id, t.pic); s.cover = true; }
+      const h = await hostedFor(s);
+      if (h) { await idb.set('l:' + id, { lv: LV, ...unpackLevel(h.level) }); s.lv = LV; s.bpm = h.bpm; s.dur = h.dur; }
     } catch { continue; }
     songs.unshift(s); added++;
   }
@@ -195,7 +210,12 @@ function renderStatus() {
   $('prepBar').firstChild.style.width = (n ? ready / n * 100 : 0) + '%';
   $('libStatus').textContent = !n ? '' : build.busy ? `Building levels silently… ${ready} of ${n} ready` : `${n} song${n === 1 ? '' : 's'}` + (songs.some(s => s.err) ? ` · ${songs.filter(s => s.err).length} couldn't be read` : '');
   $('empty').classList.toggle('hidden', n > 0);
-  $('libTools').classList.toggle('hidden', n === 0); $('editBtn').classList.toggle('hidden', n === 0);
+  loadHosted().then(list => {
+    const have = new Set(songs.map(x => norm(x.title) + '|' + norm(x.artist))), more = list.filter(h => !songs.some(x => x.id === h.id) && !have.has(norm(h.title) + '|' + norm(h.artist))).length;
+    $('readyNote').classList.toggle('hidden', !more);
+    $('readyNote').textContent = n ? `${more} more of your songs have levels ready. Tap + and pick them to add them.` : `${more} of your songs already have levels ready. Add the TapTapMusic folder and they're playable right away.`;
+  });
+  $('libTools').classList.toggle('hidden', n === 0); $('editBtn').classList.toggle('hidden', n === 0); $('demoBtn2').classList.toggle('hidden', n === 0);
   if (!n && editing) { editing = false; renderSegs(); }
 }
 
@@ -621,7 +641,7 @@ renderSegs();
 
 // Pick up new versions by itself: Safari and home-screen apps can hold on to
 // an old page, so compare with version.json and reload onto a fresh URL.
-const VERSION = 18;
+const VERSION = 19;
 async function checkVersion() {
   if (EMBED || (game && game.state !== 'done')) return;
   try {
@@ -641,5 +661,5 @@ renderTracks();
 queueBuild();
 
 // a small hook for automated tests
-window.__ll = { readID3, fromName, addFiles, get songs() { return songs; }, get game() { return game; }, play };
+window.__ll = { LV, idb, packLevel, readID3, fromName, addFiles, get songs() { return songs; }, get game() { return game; }, play };
 })();
