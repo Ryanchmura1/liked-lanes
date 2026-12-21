@@ -217,11 +217,13 @@ const LEVELS = {
   // perBeat: target note density; gap: minimum spacing in beats
   easy:   { lanes: 3, snap: 0.5,  gap: 0.98, perBeat: 0.5,  holdBeats: 2,   holdMax: 0.12, chord: 0 },
   normal: { lanes: 3, snap: 0.5,  gap: 0.48, perBeat: 0.95, holdBeats: 1.5, holdMax: 0.12, chord: 0.03 },
-  hard:   { lanes: 4, snap: 0.25, gap: 0.24, perBeat: 1.6,  holdBeats: 1.5, holdMax: 0.1,  chord: 0.08 },
+  hard:   { lanes: 3, snap: 0.25, gap: 0.24, perBeat: 1.6,  holdBeats: 1.5, holdMax: 0.1,  chord: 0.08 },
+  // expert: nearly every hit in the music, down to 16ths
+  expert: { lanes: 3, snap: 0.25, gap: 0.2,  perBeat: 2.6,  holdBeats: 1.5, holdMax: 0.08, chord: 0.12 },
 };
 function chart(an, diff, startMs) {
   const L = LEVELS[diff], P = an.period;
-  const minGap = Math.max(L.gap * P, diff === 'hard' ? 105 : diff === 'normal' ? 190 : 380);
+  const minGap = Math.max(L.gap * P, diff === 'expert' ? 90 : diff === 'hard' ? 105 : diff === 'normal' ? 190 : 380);
   // snap each onset to the (warped) beat grid when it is close; a hit that sits
   // between grid lines keeps its own time, so every note is where you hear it
   let cand = an.onsets.filter(o => o.t >= startMs && o.t < an.duration - 600).map(o => {

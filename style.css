@@ -243,3 +243,7 @@ body .toolrow .addicon{width:38px;height:38px;border-radius:50%;background:var(-
 body.dropping .dropzone{display:grid}
 #empty .ghost.wide{margin-top:8px}
 .readynote{color:var(--ink);margin-bottom:0}
+.pill.expert{color:var(--on-accent,#fff);background:linear-gradient(180deg,color-mix(in srgb,var(--pink) 85%,#fff),var(--pink))}
+.skin-lcd .pill.expert{color:var(--ink-lcd);background:none}
+.pills:has(.pill.expert){display:grid;grid-template-columns:repeat(4,auto);justify-content:start;gap:5px}
+.pills .pill{padding-left:8px;padding-right:8px;font-size:11px;letter-spacing:.02em}

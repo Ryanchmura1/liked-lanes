@@ -26,8 +26,13 @@ function pulse(gm, now) {
   return { beat, energy };
 }
 function visibleNotes(gm, now, A) {
-  const vis = [];
-  for (const n of gm.notes) {
+  const vis = [], ns = gm.notes;
+  // skip the notes that are long gone, once, instead of every frame
+  let i = gm._vi || 0;
+  while (i < ns.length && ns[i].state === 2 && gm.noteTime(ns[i]) + ns[i].len < now - 400) i++;
+  gm._vi = i;
+  for (; i < ns.length; i++) {
+    const n = ns[i];
     const tt = gm.noteTime(n);
     if (tt - now > A + 100) break;
     if (n.state === 2 || tt + n.len < now - 200) continue;
@@ -128,6 +133,26 @@ function drawGlow(ctx, g, gm, now, C) {
 }
 
 /* ---------------- depth (3D highway) ---------------- */
+// Notes are drawn once per colour into a picture and then just stamped, so a
+// screen full of notes costs no more than a few: no glow or gradient per note.
+const puckCache = new Map();
+function puckSprite(c) {
+  let sp = puckCache.get(c); if (sp) return sp;
+  const R = 56, pad = 22, ry = R * 0.45, hgt = R * 0.32, S = 2;
+  const w = 2 * (R + pad), top = hgt + ry + pad, h = top + ry * 1.1 + hgt * 0.6 + pad;
+  const cv = document.createElement('canvas'); cv.width = Math.ceil(w * S); cv.height = Math.ceil(h * S);
+  const x = cv.getContext('2d'); x.scale(S, S); x.translate(R + pad, top);
+  x.fillStyle = 'rgba(0,0,0,0.5)'; x.beginPath(); x.ellipse(0, hgt * 0.6, R * 1.05, ry * 1.1, 0, 0, Math.PI * 2); x.fill();
+  const side = x.createLinearGradient(-R, 0, R, 0); side.addColorStop(0, shade(c, -0.75)); side.addColorStop(0.45, shade(c, -0.25)); side.addColorStop(1, shade(c, -0.8));
+  x.fillStyle = side; x.beginPath(); x.ellipse(0, 0, R, ry, 0, 0, Math.PI); x.lineTo(-R, -hgt); x.ellipse(0, -hgt, R, ry, 0, Math.PI, 0, true); x.closePath(); x.fill();
+  x.save(); x.shadowColor = c; x.shadowBlur = 16 * S;
+  const capg = x.createRadialGradient(-R * 0.3, -hgt - ry * 0.5, 1, 0, -hgt, R);
+  capg.addColorStop(0, shade(c, 0.55)); capg.addColorStop(0.55, c); capg.addColorStop(1, shade(c, -0.3));
+  x.fillStyle = capg; x.beginPath(); x.ellipse(0, -hgt, R, ry, 0, 0, Math.PI * 2); x.fill(); x.restore();
+  x.fillStyle = 'rgba(255,255,255,0.92)'; x.beginPath(); x.ellipse(0, -hgt, R * 0.34, ry * 0.34, 0, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = 'rgba(255,255,255,0.55)'; x.lineWidth = 2; x.beginPath(); x.ellipse(0, -hgt, R * 0.96, ry * 0.92, 0, Math.PI * 1.1, Math.PI * 1.9); x.stroke();
+  sp = { cv, R, ox: R + pad, oy: top, w, h }; puckCache.set(c, sp); return sp;
+}
 function drawDepth(ctx, g, gm, now, C) {
   // A stage highway in 3D: a thick glossy board running to the horizon, glowing
   // rails, beat bars rushing at you, chunky puck notes and sunken strike buttons.
@@ -222,24 +247,17 @@ function drawDepth(ctx, g, gm, now, C) {
         const a = P(za), b = P(zb), w = 0.13, wob = n.state === 1 ? Math.sin(pn / 40) * 0.02 : 0;
         quad(X(n.lane + 0.5 - w + wob, a.s), a.y, X(n.lane + 0.5 + w + wob, a.s), a.y, X(n.lane + 0.5 + w, b.s), b.y, X(n.lane + 0.5 - w, b.s), b.y);
         const tg = ctx.createLinearGradient(0, b.y, 0, a.y); tg.addColorStop(0, hexA(c, 0.2)); tg.addColorStop(1, hexA(c, n.state === 1 ? 1 : 0.75));
-        ctx.save(); ctx.shadowColor = c; ctx.shadowBlur = n.state === 1 ? 24 : 12; ctx.fillStyle = tg; ctx.fill(); ctx.restore();
+        ctx.fillStyle = tg; ctx.fill();
+        quad(X(n.lane + 0.5 - w * 1.9 + wob, a.s), a.y, X(n.lane + 0.5 + w * 1.9 + wob, a.s), a.y, X(n.lane + 0.5 + w * 1.9, b.s), b.y, X(n.lane + 0.5 - w * 1.9, b.s), b.y);
+        ctx.fillStyle = hexA(c, n.state === 1 ? 0.22 : 0.1); ctx.fill();
       }
       if (n.state === 1) continue;
     }
     const z = (tt - now) / A; if (z < -0.12) continue;
-    const q = P(z), x = X(n.lane + 0.5, q.s), rx = g.padR * 0.92 * q.s, ry = rx * 0.45, hgt = rx * 0.32, fog = Math.min(1, q.s * 1.6);
+    const q = P(z), x = X(n.lane + 0.5, q.s), rx = g.padR * 0.92 * q.s, fog = Math.min(1, q.s * 1.6);
+    const sp = puckSprite(c), k = rx / sp.R;
     ctx.globalAlpha = fog;
-    ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.beginPath(); ctx.ellipse(x, q.y + hgt * 0.6, rx * 1.05, ry * 1.1, 0, 0, Math.PI * 2); ctx.fill();
-    // side wall
-    const side = ctx.createLinearGradient(x - rx, 0, x + rx, 0); side.addColorStop(0, shade(c, -0.75)); side.addColorStop(0.45, shade(c, -0.25)); side.addColorStop(1, shade(c, -0.8));
-    ctx.fillStyle = side; ctx.beginPath(); ctx.ellipse(x, q.y, rx, ry, 0, 0, Math.PI); ctx.lineTo(x - rx, q.y - hgt); ctx.ellipse(x, q.y - hgt, rx, ry, 0, Math.PI, 0, true); ctx.closePath(); ctx.fill();
-    // cap
-    ctx.save(); ctx.shadowColor = c; ctx.shadowBlur = 16 * q.s;
-    const capg = ctx.createRadialGradient(x - rx * 0.3, q.y - hgt - ry * 0.5, 1, x, q.y - hgt, rx);
-    capg.addColorStop(0, shade(c, 0.55)); capg.addColorStop(0.55, c); capg.addColorStop(1, shade(c, -0.3));
-    ctx.fillStyle = capg; ctx.beginPath(); ctx.ellipse(x, q.y - hgt, rx, ry, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
-    ctx.fillStyle = 'rgba(255,255,255,0.92)'; ctx.beginPath(); ctx.ellipse(x, q.y - hgt, rx * 0.34, ry * 0.34, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = Math.max(1, 1.5 * q.s); ctx.beginPath(); ctx.ellipse(x, q.y - hgt, rx * 0.96, ry * 0.92, 0, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
+    ctx.drawImage(sp.cv, x - sp.ox * k, q.y - sp.oy * k, sp.w * k, sp.h * k);
     ctx.globalAlpha = 1;
   }
   // sparks and rings

@@ -26,7 +26,8 @@ if (!store.get('v18', false)) {
 const DIFF = {
   easy:   { approach: 1500, label: 'Easy',   lanes: 3 },
   normal: { approach: 1250, label: 'Normal', lanes: 3 },
-  hard:   { approach: 1050, label: 'Hard',   lanes: 4 },
+  hard:   { approach: 1050, label: 'Hard',   lanes: 3 },
+  expert: { approach: 950,  label: 'Expert', lanes: 3 },
 };
 // colour themes; ink is the single colour used by the Pocket LCD style
 const THEMES = {
@@ -44,7 +45,7 @@ const theme = () => THEMES[settings.theme] || THEMES.midnight;
 const WIN = { perfect: 45, great: 90, good: 140 };   // ms either side
 const PTS = { perfect: 300, great: 200, good: 100 };
 const LEAD_IN = 2600;                                  // ms before the song starts
-const LV = 1;                                          // level format; bump to rebuild every level
+const LV = 2;                                          // level format; bump to rebuild every level
 
 function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -137,7 +138,7 @@ async function coverOf(s) {
 // a file added on a new device that matches one is ready at once.
 let hosted = null;
 const loadHosted = () => hosted || (hosted = (EMBED ? Promise.resolve(null) : fetch('levels.json?v=' + VERSION_HOSTED).then(r => r.ok ? r.json() : null)).then(j => (j && j.lv === LV ? j.songs : [])).catch(() => []));
-const VERSION_HOSTED = 19;
+const VERSION_HOSTED = 21;
 const ON_KEYS = ['t', 's', 'low', 'high', 'bright', 'pitch', 'sus'];
 const packLevel = l => ({ ...l, onsets: l.onsets.map(o => ON_KEYS.map(k => o[k])) });
 const unpackLevel = l => ({ ...l, onsets: l.onsets.map(a => Object.fromEntries(ON_KEYS.map((k, i) => [k, a[i]]))) });
@@ -189,6 +190,9 @@ async function queueBuild() {
   while ((s = songs.find(needsBuild))) {
     build.cur = s.id; renderTracks(); renderStatus();
     try {
+      // a ready-made level for this song? then nothing to build
+      const h = await hostedFor(s);
+      if (h) { await idb.set('l:' + s.id, { lv: LV, ...unpackLevel(h.level) }); s.lv = LV; s.bpm = h.bpm; s.dur = h.dur; throw 'done'; }
       const blob = await idb.get('a:' + s.id);
       if (!blob) throw new Error('missing');
       const buf = await LLAnalysis.decode(await blob.arrayBuffer());
@@ -198,7 +202,7 @@ async function queueBuild() {
       await idb.set('l:' + s.id, { lv: LV, bpm: an.bpm, period: an.period, phase: an.phase, warp: an.warp, duration: an.duration,
         energy: an.energy.map(r3), onsets: an.onsets.map(o => ({ t: r1(o.t), s: r3(o.s), low: r3(o.low), high: r3(o.high), bright: r3(o.bright), pitch: r3(o.pitch), sus: Math.round(o.sus) })) });
       s.lv = LV; s.bpm = Math.round(an.bpm); s.dur = Math.round(an.duration);
-    } catch (e) { s.err = true; }
+    } catch (e) { if (e !== 'done') s.err = true; }
     saveSongs(); build.cur = null; renderTracks(); renderStatus();
     await sleep(60);
   }
@@ -293,7 +297,7 @@ function scheduleDemoSong(c, out, t0, bpm, bars) {
 /* ---------- 4. game ---------- */
 const cv = $('cv'), ctx = cv.getContext('2d');
 let W = 0, H = 0, DPR = 1;
-function resize() { DPR = Math.min(window.devicePixelRatio || 1, 3); W = cv.clientWidth; H = cv.clientHeight; cv.width = W * DPR; cv.height = H * DPR; ctx.setTransform(DPR, 0, 0, DPR, 0, 0); }
+function resize() { DPR = Math.min(window.devicePixelRatio || 1, 2); /* 3x screens: over twice the pixels, no visible gain */ W = cv.clientWidth; H = cv.clientHeight; cv.width = W * DPR; cv.height = H * DPR; ctx.setTransform(DPR, 0, 0, DPR, 0, 0); }
 addEventListener('resize', resize);
 
 let game = null;
@@ -314,7 +318,8 @@ class Game {
     this.counts = { perfect: 0, great: 0, good: 0, miss: 0 };
     this.held = new Map(); this.pressed = new Array(this.lanes).fill(0); this.pressAt = new Array(this.lanes).fill(-1e9);
     this.fx = []; this.rings = []; this.judge = null; this.correction = 0;
-    this.period = 0; this.phase = 0; this.energy = null;
+    this.period = 0; this.phase = 0; this.energy = null; this.first = 0;
+    this.progEl = $('progress').firstChild; this.scoreEl = $('score');
   }
   async start() {
     $('songTitle').textContent = this.track.title + ' · ' + this.track.artist;
@@ -348,7 +353,8 @@ class Game {
     if (this.state !== 'play') return;
     const now = this.t();
     let best = null, bd = 1e9;
-    for (const n of this.notes) {
+    for (let i = this.first; i < this.notes.length; i++) {
+      const n = this.notes[i];
       if (n.state || n.lane !== lane) continue;
       const d = now - this.noteTime(n);
       if (d < -WIN.good) break;
@@ -400,8 +406,9 @@ class Game {
     this.raf = requestAnimationFrame(this.frame);
     const now = this.t();
     if (this.state === 'play') {
-      for (const n of this.notes) {
-        const tt = this.noteTime(n);
+      while (this.first < this.notes.length && this.notes[this.first].state === 2) this.first++;
+      for (let i = this.first; i < this.notes.length; i++) {
+        const n = this.notes[i], tt = this.noteTime(n);
         if (tt - now > WIN.good) break;
         if (n.state === 0 && now - tt > WIN.good) { n.state = 2; this.breakCombo(); }
         if (n.state === 1 && now >= tt + n.len) { n.state = 2; this.score += 100 * this.mult; this.combo++; this.maxCombo = Math.max(this.maxCombo, this.combo); this.rings.push({ lane: n.lane, at: performance.now(), j: 'perfect' }); }
@@ -409,8 +416,10 @@ class Game {
       const last = this.notes[this.notes.length - 1];
       if ((last && now > this.noteTime(last) + last.len + 1800) || (this.duration && now > this.duration - 300) || (this.clock && this.clock.ended)) this.finish();
     }
-    $('progress').firstChild.style.width = this.duration ? Math.max(0, Math.min(100, 100 * now / this.duration)) + '%' : '0';
-    $('score').textContent = this.score.toLocaleString();
+    // touch the page only when something shows a change (layout work on a busy frame causes stutter)
+    const pw = this.duration ? Math.round(Math.max(0, Math.min(1000, 1000 * now / this.duration))) : 0;
+    if (pw !== this._pw) { this._pw = pw; this.progEl.style.width = pw / 10 + '%'; }
+    if (this.score !== this._shown) { this._shown = this.score; this.scoreEl.textContent = this.score.toLocaleString(); }
     draw(this, now);
   };
 }
@@ -493,7 +502,7 @@ function trackRow(s, best) {
     badge.className = 'badge' + (now ? ' live' : '');
     badge.textContent = s.err ? 'Couldn\'t read this file' : now ? 'Building level…' : 'In line…';
     pills.append(badge);
-  } else for (const d of ['easy', 'normal', 'hard']) {
+  } else for (const d of ['easy', 'normal', 'hard', 'expert']) {
     const b = document.createElement('button'); b.className = 'pill ' + d;
     const g = (best[s.id + '|' + d] || {}).grade;
     b.textContent = DIFF[d].label + (g ? ' · ' + g : '');
@@ -641,7 +650,7 @@ renderSegs();
 
 // Pick up new versions by itself: Safari and home-screen apps can hold on to
 // an old page, so compare with version.json and reload onto a fresh URL.
-const VERSION = 19;
+const VERSION = 21;
 async function checkVersion() {
   if (EMBED || (game && game.state !== 'done')) return;
   try {
