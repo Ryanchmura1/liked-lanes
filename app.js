@@ -284,22 +284,52 @@ class ClipClock {
 class SpotifyClock {
   constructor(track, follow, deviceId) { this.track = track; this.follow = follow; this.deviceId = deviceId; this.anchor = 0; this.paused = true; this.pausedAt = 0; this.locked = false; this.bias = 0; this.n = 0; this.stopped = false; this.ended = false; }
   now() { return this.paused ? this.pausedAt : performance.now() - this.anchor; }
+  // Start the song on the phone and make sure it really plays before the notes
+  // move. If Spotify is asleep, show the wait panel; its button opens this very
+  // song in Spotify, and the game takes over as soon as you come back.
   async start() {
-    const dev = this.deviceId ? { id: this.deviceId } : await findDevice();
-    if (!dev) return false;
-    const playIt = () => api('/me/player/play?device_id=' + encodeURIComponent(dev.id), { method: 'PUT', body: JSON.stringify({ uris: [this.track.uri], position_ms: 0 }) });
-    let r = await playIt();
-    if (r.status === 404) {   // phone is listed but asleep: hand playback to it, then try again
-      try { await api('/me/player', { method: 'PUT', body: JSON.stringify({ device_ids: [dev.id], play: false }) }); } catch {}
-      await sleep(800); r = await playIt();
-    }
-    if (!r.ok && r.status !== 202) {
-      const msg = r.status === 403 ? 'Spotify only lets apps control playback for Premium accounts. Clip mode works without Premium.' : 'Spotify could not start the song (' + r.status + '). Open the Spotify app, play anything for a second, then try again.';
-      await dialog('Could not start the song', msg, true); return false;
-    }
-    this.anchor = performance.now() + 150; this.paused = false;
+    let dev = this.deviceId ? { id: this.deviceId } : pickDevice(await listDevices());
+    let ok = dev ? await this.tryPlay(dev) : false;
+    if (ok === 'fatal') return false;
+    if (!ok) { ok = await this.waitForSpotify(); if (!ok) return false; }
+    this.anchor = this.startAt; this.paused = false;
     this.loop();
     return true;
+  }
+  async tryPlay(dev) {
+    const playIt = () => api('/me/player/play?device_id=' + encodeURIComponent(dev.id), { method: 'PUT', body: JSON.stringify({ uris: [this.track.uri], position_ms: 0 }) }).catch(() => ({ ok: false, status: 0 }));
+    let r = await playIt();
+    if (r.status === 404 || r.status === 502) {   // listed but asleep: hand playback to it, then try again
+      try { await api('/me/player', { method: 'PUT', body: JSON.stringify({ device_ids: [dev.id], play: true }) }); } catch {}
+      await sleep(700); r = await playIt();
+    }
+    if (r.status === 403) { await dialog('Could not start the song', 'Spotify only lets apps control playback for Premium accounts. Clip mode works without Premium.'); return 'fatal'; }
+    if (!r.ok && r.status !== 202) return false;
+    for (let i = 0; i < 10; i++) {             // confirm it is actually playing
+      await sleep(500);
+      const t0 = performance.now(); let st = null;
+      try { const q = await api('/me/player'); if (q.status === 200) st = await q.json(); } catch {}
+      if (st && st.is_playing && st.item && st.item.id === this.track.id) { this.startAt = (t0 + performance.now()) / 2 - st.progress_ms; return true; }
+      if (i === 4) await playIt();
+    }
+    return false;
+  }
+  async waitForSpotify() {
+    $('waitLink').href = 'spotify:track:' + this.track.id;
+    $('waitDev').classList.remove('hidden');
+    let cancelled = false; $('waitCancel').onclick = () => { cancelled = true; };
+    try {
+      while (!cancelled && !this.stopped) {
+        await sleep(1200);
+        if (document.hidden || cancelled) continue;
+        const d = pickDevice(await listDevices());
+        if (!d) continue;
+        const ok = await this.tryPlay(d);
+        if (ok === 'fatal') return false;
+        if (ok) return true;
+      }
+      return false;
+    } finally { $('waitDev').classList.add('hidden'); }
   }
   async loop() { while (!this.stopped) { await this.poll(); await sleep(this.n < 8 ? 900 : 2500); } }
   async poll() {
@@ -326,22 +356,6 @@ class SpotifyClock {
 // the song by itself as soon as the phone shows up.
 const pickDevice = ds => ds.find(d => d.type === 'Smartphone' && d.is_active) || ds.find(d => d.type === 'Smartphone') || ds.find(d => d.is_active) || ds[0];
 async function listDevices() { try { const j = await apiJson('/me/player/devices'); return (j && j.devices) || []; } catch { return []; } }
-async function findDevice() {
-  const dev = pickDevice(await listDevices());
-  if (dev) return dev;
-  $('waitDev').classList.remove('hidden');
-  let cancelled = false;
-  $('waitCancel').onclick = () => { cancelled = true; };
-  try {
-    while (!cancelled && game && game.state !== 'done') {
-      await sleep(1500);
-      if (document.hidden || cancelled) continue;
-      const d = pickDevice(await listDevices());
-      if (d) return d;
-    }
-    return null;
-  } finally { $('waitDev').classList.add('hidden'); }
-}
 
 // Tap-along: you start the song in Spotify yourself; the beat grid comes from your taps.
 class ManualClock {
@@ -1215,7 +1229,7 @@ renderSegs();
 
 // Pick up new versions by itself: Safari and home-screen apps can hold on to
 // an old page, so compare with version.json and reload onto a fresh URL.
-const VERSION = 12;
+const VERSION = 13;
 async function checkVersion() {
   if (EMBED || (game && game.state !== 'done')) return;
   try {
