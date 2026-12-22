@@ -147,6 +147,38 @@ async function hostedFor(s) {
   return list.find(h => h.id === s.id) || list.find(h => h.size === s.size && Math.abs(h.size) > 0) || list.find(h => norm(h.title) === norm(s.title) && norm(h.artist) === norm(s.artist)) || null;
 }
 
+// Melody charts: levels transcribed ahead of time from the separated vocals and
+// lead instruments of Ryan's songs (tools/melody). Notes only, no audio. A song
+// that matches one plays it instead of the automatic level, also when it was
+// added long ago; every other song keeps the automatic level.
+const VERSION_CHARTS = 22;
+let charts = [];
+const chartsReady = fetch('charts.json?v=' + VERSION_CHARTS).then(r => r.ok ? r.json() : null)
+  .then(j => { if (j && j.format === 1) charts = j.songs; }).catch(() => {});
+const chartFor = s => s.demo ? null : charts.find(c => c.id === s.id) || charts.find(c => c.size === s.size) ||
+  charts.find(c => norm(c.title) === norm(s.title) && norm(c.artist) === norm(s.artist) && Math.abs(c.dur - s.dur) < 1500) || null;
+// Browsers trim the silent start of an MP3 differently (up to ~50 ms). Each
+// chart carries the loudness outline (1 ms steps) of a stretch with sharp
+// attacks; find where this device's decoding has it and return the shift in ms.
+function chartShift(buffer, ref) {
+  if (!ref) return 0;
+  const R = 120, sr = buffer.sampleRate, n = ref.env.length, x = buffer.getChannelData(0), y = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : x;
+  const env = new Float32Array(n + 2 * R);
+  for (let i = 0; i < env.length; i++) {
+    const a = Math.round((ref.t + i - R) * sr / 1000), b = Math.round((ref.t + i - R + 1) * sr / 1000);
+    let m = 0; for (let k = Math.max(0, a); k < b && k < x.length; k++) m += Math.abs(x[k] + y[k]) / 2;
+    env[i] = m / Math.max(1, b - a);
+  }
+  let best = -1, at = 0; const mr = ref.env.reduce((a, v) => a + v, 0) / n;
+  for (let d = 0; d <= 2 * R; d++) {
+    let mean = 0; for (let i = 0; i < n; i++) mean += env[i + d]; mean /= n;
+    let xy = 0, xx = 0, yy = 0;
+    for (let i = 0; i < n; i++) { const a = env[i + d] - mean, b = ref.env[i] - mr; xy += a * b; xx += a * a; yy += b * b; }
+    const c = xy / (Math.sqrt(xx * yy) || 1); if (c > best) { best = c; at = d - R; }
+  }
+  return best > 0.6 ? at : 0;
+}
+
 const AUDIO_RE = /\.(mp3|m4a|aac|wav|flac|ogg|oga|opus|aif|aiff|caf|mp4)$/i;
 const isAudio = f => (f.type && f.type.startsWith('audio/')) || AUDIO_RE.test(f.name);
 async function addFiles(files) {
@@ -340,7 +372,13 @@ class Game {
     } catch (e) { $('loading').classList.add('hidden'); if (this.state === 'done') return; await dialog('Couldn\'t load this song', 'Try adding the file again.'); return quit(); }
     if (this.state === 'done') return;
     this.period = an.period; this.phase = an.phase; this.bpm = an.bpm; this.energy = an.energy || null;
-    this.notes = LLAnalysis.chart(an, this.diff, 1800).map(n => ({ ...n, state: 0 }));
+    await chartsReady;
+    const mc = chartFor(this.track);
+    if (mc) {
+      const shift = chartShift(buffer, mc.ref);
+      this.period = mc.period; this.phase = mc.phase + shift; this.bpm = mc.bpm;
+      this.notes = mc.levels[this.diff].map(([time, lane, len]) => ({ time: time + shift, lane, len: len || 0, state: 0 }));
+    } else this.notes = LLAnalysis.chart(an, this.diff, 1800).map(n => ({ ...n, state: 0 }));
     this.total = this.notes.length; this.duration = buffer.duration * 1000;
     this.clock = new ClipClock(buffer);
     $('loading').classList.add('hidden');
@@ -489,7 +527,7 @@ function trackRow(s, best) {
   const t = document.createElement('div'); t.className = 't';
   const n = document.createElement('div'); n.className = 'n'; n.textContent = s.title;
   const a = document.createElement('div'); a.className = 'a';
-  a.textContent = s.artist + (s.bpm ? ' · ' + s.bpm + ' BPM' : '') + (s.dur ? ' · ' + fmtT(s.dur) : '');
+  a.textContent = (chartFor(s) ? 'Melody · ' : '') + s.artist + (s.bpm ? ' · ' + s.bpm + ' BPM' : '') + (s.dur ? ' · ' + fmtT(s.dur) : '');
   const pills = document.createElement('div'); pills.className = 'pills';
   if (editing) {
     const rm = document.createElement('button'); rm.className = 'pill remove'; rm.textContent = 'Remove';
@@ -650,7 +688,7 @@ renderSegs();
 
 // Pick up new versions by itself: Safari and home-screen apps can hold on to
 // an old page, so compare with version.json and reload onto a fresh URL.
-const VERSION = 21;
+const VERSION = 22;
 async function checkVersion() {
   if (EMBED || (game && game.state !== 'done')) return;
   try {
@@ -667,8 +705,9 @@ $('isPhone').classList.toggle('hidden', !/iPhone|iPad|iPod|Android/.test(navigat
 $('isComputer').classList.toggle('hidden', /iPhone|iPad|iPod|Android/.test(navigator.userAgent));
 showScreen('library');
 renderTracks();
+chartsReady.then(renderTracks);
 queueBuild();
 
 // a small hook for automated tests
-window.__ll = { LV, idb, packLevel, readID3, fromName, addFiles, get songs() { return songs; }, get game() { return game; }, play };
+window.__ll = { LV, idb, packLevel, readID3, fromName, addFiles, get songs() { return songs; }, get game() { return game; }, play, chartFor, chartShift };
 })();

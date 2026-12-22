@@ -19,5 +19,8 @@ Songs stay in the browser's storage on that device (IndexedDB). Nothing is uploa
 ## Tuning
 Settings: **Timing offset** (raise it if notes feel early; Bluetooth headphones often need about +150 ms) and tap sounds. Desktop testing: F J K.
 
+## Melody levels
+`charts.json` holds levels transcribed ahead of time from the separated vocals and lead instruments of Ryan's songs (see `tools/melody`). A song that matches one always plays it instead of the automatic level, including songs added earlier; the list marks it "Melody".
+
 ## Ready-made levels
 `levels.json` holds levels already built for Ryan's songs: notes and timing only, no audio. A file added on a new device that matches one (same file name and size, or same title and artist) is playable at once instead of being built. To regenerate it after a change to the level format (`LV` in app.js): serve this folder locally and run `node tools/build-levels.mjs <folder of songs>`.
