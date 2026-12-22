@@ -688,9 +688,10 @@ renderSegs();
 
 // Pick up new versions by itself: Safari and home-screen apps can hold on to
 // an old page, so compare with version.json and reload onto a fresh URL.
-const VERSION = 22;
+const VERSION = 23;
 async function checkVersion() {
-  if (EMBED || (game && game.state !== 'done')) return;
+  // also inside Slop Arcade, where the phone often resumes the old page instead of loading it again
+  if ((EMBED && window.top !== window) || build.busy || (game && game.state !== 'done')) return;
   try {
     const j = await (await fetch('version.json?t=' + Date.now(), { cache: 'no-store' })).json();
     if (j.v > VERSION) location.replace(location.pathname + '?v=' + j.v);
