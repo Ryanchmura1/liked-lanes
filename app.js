@@ -205,7 +205,7 @@ async function addFiles(files) {
 }
 async function removeSong(id) {
   songs = songs.filter(s => s.id !== id); saveSongs();
-  for (const k of ['a:', 'l:', 'c:']) await idb.del(k + id);
+  for (const k of ['a:', 'l:', 'c:', 'r:']) await idb.del(k + id);
   const u = coverURL.get(id); if (u) URL.revokeObjectURL(u); coverURL.delete(id);
   const best = store.get('best', {}); for (const k of Object.keys(best)) if (k.startsWith(id + '|')) delete best[k]; store.set('best', best);
   renderTracks();
@@ -281,6 +281,14 @@ class ClipClock {
   }
   pause() { this.pausedAt = this.now(); this.paused = true; actx.suspend(); }
   resume() { actx.resume(); this.paused = false; }
+  seek(ms) {
+    if (this.src) { this.src.onended = null; try { this.src.stop(); } catch {} }
+    this.src = actx.createBufferSource(); this.src.buffer = this.buffer; this.src.connect(this.gain);
+    this.src.onended = () => { this.ended = true; };
+    const at = actx.currentTime + 0.05;
+    this.t0 = at - ms / 1000; this.src.start(at, ms / 1000);
+    this.ended = false; this.paused = false; actx.resume();
+  }
   stop() {
     if (!this.src) return;
     try { const t = actx.currentTime; this.gain.gain.setValueAtTime(this.gain.gain.value, t); this.gain.gain.linearRampToValueAtTime(0, t + 0.4); this.src.stop(t + 0.45); } catch {}
@@ -342,7 +350,8 @@ function tick(freq) {
 }
 
 class Game {
-  constructor(track, diff) {
+  constructor(track, diff, take, auto) {
+    this.take = take || null; this.auto = !!auto; this.shift = 0;
     this.track = track; this.diff = diff; this.cfg = DIFF[diff]; this.mode = 'clip';   // the game plays the audio (render.js shows the count-in)
     this.lanes = this.cfg.lanes;
     this.notes = []; this.state = 'loading';
@@ -374,11 +383,14 @@ class Game {
     this.period = an.period; this.phase = an.phase; this.bpm = an.bpm; this.energy = an.energy || null;
     await chartsReady;
     const mc = chartFor(this.track);
+    if (mc) this.shift = chartShift(buffer, mc.ref);
     if (mc) {
-      const shift = chartShift(buffer, mc.ref);
+      const shift = this.shift;
       this.period = mc.period; this.phase = mc.phase + shift; this.bpm = mc.bpm;
       this.notes = mc.levels[this.diff].map(([time, lane, len]) => ({ time: time + shift, lane, len: len || 0, state: 0 }));
     } else this.notes = LLAnalysis.chart(an, this.diff, 1800).map(n => ({ ...n, state: 0 }));
+    if (this.take) this.notes = this.take.taps.map(([time, lane, len]) => ({ time: time + this.shift, lane, len: len >= HOLD_MS ? len : 0, state: 0 }));
+    if (this.rec) this.notes = [];
     this.total = this.notes.length; this.duration = buffer.duration * 1000;
     this.clock = new ClipClock(buffer);
     $('loading').classList.add('hidden');
@@ -387,6 +399,7 @@ class Game {
   t() { return this.clock ? this.clock.now() - settings.offset : -LEAD_IN; }
   noteTime(n) { return n.time + this.correction; }
   press(lane, id) {
+    if (this.auto) return;
     this.pressed[lane] = 1; this.pressAt[lane] = performance.now();
     if (this.state !== 'play') return;
     const now = this.t();
@@ -435,7 +448,16 @@ class Game {
     this.state = 'done';
     cancelAnimationFrame(this.raf);
     if (this.clock) await this.clock.stop();
+    if (this.take) { game = null; openTake(this.track); return; }
     showResults(this);
+  }
+  // watching a take: the notes play themselves, with a tick on each
+  autoHit(now) {
+    for (let i = this.first; i < this.notes.length; i++) {
+      const n = this.notes[i]; if (n.time > now) break;
+      if (n.state) continue;
+      n.state = n.len ? 1 : 2; this.pressAt[n.lane] = performance.now(); this.rings.push({ lane: n.lane, at: performance.now(), j: 'perfect' }); tick(660 + 110 * n.lane);
+    }
   }
   destroy() { this.state = 'done'; cancelAnimationFrame(this.raf); if (this.clock) this.clock.stop(); $('loading').classList.add('hidden'); }
 
@@ -444,6 +466,7 @@ class Game {
     this.raf = requestAnimationFrame(this.frame);
     const now = this.t();
     if (this.state === 'play') {
+      if (this.auto) this.autoHit(now);
       while (this.first < this.notes.length && this.notes[this.first].state === 2) this.first++;
       for (let i = this.first; i < this.notes.length; i++) {
         const n = this.notes[i], tt = this.noteTime(n);
@@ -457,10 +480,97 @@ class Game {
     // touch the page only when something shows a change (layout work on a busy frame causes stutter)
     const pw = this.duration ? Math.round(Math.max(0, Math.min(1000, 1000 * now / this.duration))) : 0;
     if (pw !== this._pw) { this._pw = pw; this.progEl.style.width = pw / 10 + '%'; }
-    if (this.score !== this._shown) { this._shown = this.score; this.scoreEl.textContent = this.score.toLocaleString(); }
+    if (this.score !== this._shown) { this._shown = this.score; this.scoreEl.textContent = this.rec ? this.score + (this.score === 1 ? ' tap' : ' taps') : this.score.toLocaleString(); }
     draw(this, now);
   };
 }
+
+/* ---------- recording: play the song and write the track by tapping ----------
+   A take is what was tapped: [ms, lane, ms held] on the same time base as
+   charts.json. Takes stay on this device ('r:' + song id) until they are copied
+   out as a short text code (takeCode; tools/melody/take.py reads it). */
+const HOLD_MS = 380;                     // a press longer than this is meant as a hold
+class Recorder extends Game {
+  constructor(track) { super(track, 'normal'); this.rec = true; this.taps = []; this.down = new Map(); this.scoreEl.textContent = '0 taps'; this._shown = 0; }
+  press(lane, id) {
+    this.pressed[lane] = 1; this.pressAt[lane] = performance.now();
+    if (this.state !== 'play') return;
+    const now = this.t(); if (now < 0) return;
+    const tap = { t: now, l: lane, len: 0 };
+    this.taps.push(tap); this.down.set(id, tap); this.score = this.taps.length;
+    this.rings.push({ lane, at: performance.now(), j: 'perfect' });
+  }
+  release(id, lane) { this.pressed[lane] = 0; const tap = this.down.get(id); if (!tap) return; this.down.delete(id); tap.len = Math.max(0, this.t() - tap.t); }
+  letGo() { const now = this.t(); for (const tap of this.down.values()) tap.len = Math.max(0, now - tap.t); this.down.clear(); this.pressed.fill(0); }
+  async pause() { if (this.state !== 'play') return; this.letGo(); await super.pause(); }
+  // take back the last 10 seconds and tap them again
+  back10() {
+    const to = Math.max(0, this.clock.now() - 10000);
+    this.taps = this.taps.filter(x => x.t < to - settings.offset); this.score = this.taps.length;
+    $('pauseMenu').classList.add('hidden'); this.clock.seek(to); this.state = 'play';
+  }
+  async keep(done) {
+    if (this.kept || this.taps.length < 10) return false;
+    this.kept = true; this.letGo();
+    const take = { at: Date.now(), done: !!done, dur: Math.round(this.duration), offset: settings.offset, lat: Math.round(this.clock.outLat()),
+      taps: this.taps.sort((a, b) => a.t - b.t).map(x => [Math.max(0, Math.round(x.t - this.shift)), x.l, Math.round(x.len)]) };
+    const list = (await idb.get('r:' + this.track.id)) || [];
+    list.push(take); await idb.set('r:' + this.track.id, list.slice(-8));
+    return true;
+  }
+  async finish() {
+    if (this.state === 'done') return;
+    this.letGo(); this.state = 'done'; cancelAnimationFrame(this.raf);
+    const kept = await this.keep(true);
+    if (this.clock) this.clock.stop();
+    if (game === this) game = null;
+    if (kept) openTake(this.track); else quit();
+  }
+}
+// text code: letters and digits only, so it survives being pasted into a chat
+const B62 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+const b62 = (v, n) => { let o = ''; for (let i = 0; i < n; i++) { o = B62[v % 62] + o; v = Math.floor(v / 62); } return o; };
+function takeCode(s, k) {
+  let last = 0, d = '';
+  for (const [t, l, len] of k.taps) { d += b62(Math.min(238327, t - last), 3) + b62(l * 1281 + Math.min(1280, Math.round(len / 10)), 2); last = t; }
+  const head = [s.id, k.taps.length, k.dur, k.offset + 1000, k.lat, k.done ? 1 : 0].join('x');
+  return 'TAPTAKE1 ' + head + ' ' + hashStr(head + d).toString(36) + ' ' + d.replace(/(.{60})/g, '$1 ').trim() + ' END';
+}
+let takeSong = null, takeCur = null;
+async function openTake(s) {
+  const list = (await idb.get('r:' + s.id)) || []; if (!list.length) { quit(); return; }
+  takeSong = s; takeCur = list[list.length - 1];
+  setBg(''); $('takeSong').textContent = s.title + ' · ' + s.artist;
+  const holds = takeCur.taps.filter(x => x[2] >= HOLD_MS).length;
+  $('takeInfo').textContent = `${takeCur.taps.length} taps, ${holds} hold${holds === 1 ? '' : 's'}, up to ${fmtT(takeCur.taps[takeCur.taps.length - 1][0])} of ${fmtT(takeCur.dur)}. Saved on this phone.`;
+  $('takeCopy').textContent = 'Copy my take'; $('takeHelp').textContent = 'Then paste it into the chat with Claude and send it.';
+  $('takeText').classList.add('hidden'); $('takeText').value = takeCode(s, takeCur);
+  showScreen('take');
+}
+async function copyTake() {
+  const box = $('takeText'); let ok = false;
+  try { await navigator.clipboard.writeText(box.value); ok = true; } catch {}
+  if (!ok) { box.classList.remove('hidden'); box.focus(); box.setSelectionRange(0, box.value.length); try { ok = document.execCommand('copy'); } catch {} }
+  $('takeCopy').textContent = ok ? 'Copied' : 'Copy my take';
+  $('takeHelp').textContent = ok ? 'Now paste it into the chat with Claude and send it.' : 'Copying was blocked. Hold on the text below, then Select All and Copy.';
+}
+async function startGame(g) {
+  stopPreview(); audioCtx(); setAudioSession('playback');
+  if (game) game.destroy();
+  lastPlayed = g.track; setBg(''); game = g; touchLane.clear();
+  $('back10Btn').classList.toggle('hidden', !g.rec);
+  $('finishBtn').textContent = g.rec ? 'Finish and save my take' : g.take ? 'Stop' : 'End song and see score';
+  await g.start();
+}
+const record = s => startGame(new Recorder(s));
+const recSong = () => songs.find(s => norm(s.title) === 'lose control' && norm(s.artist).includes('joey cash'));
+function renderRecCard() {
+  const s = recSong(); $('recCard').classList.toggle('hidden', !songs.length);
+  $('recBtn').textContent = s ? 'Record "' + s.title + '"' : 'Pick a song to record';
+  $('recOther').classList.toggle('hidden', !s); $('recOther').textContent = picking ? 'Done' : 'Record another song';
+  if (!s && picking) $('recBtn').textContent = 'Done';
+}
+let picking = false;
 
 /* ---------- rendering + input ----------
    The look lives in render.js (Stage 3D, Glow, Pocket LCD). */
@@ -481,7 +591,7 @@ addEventListener('keyup', e => { if (!game) return; const l = KEYS[game.lanes][e
 document.addEventListener('visibilitychange', () => { if (document.hidden && game && game.state === 'play') game.pause(); });
 
 /* ---------- 5. screens ---------- */
-const SCREENS = ['library', 'game', 'results', 'settings'];
+const SCREENS = ['library', 'game', 'results', 'settings', 'take'];
 function showScreen(id) { SCREENS.forEach(s => $(s).classList.toggle('hidden', s !== id)); }
 function setBg(url) { $('bg').style.backgroundImage = url && /^blob:/.test(url) ? `url("${url}")` : ''; }
 
@@ -540,6 +650,10 @@ function trackRow(s, best) {
     badge.className = 'badge' + (now ? ' live' : '');
     badge.textContent = s.err ? 'Couldn\'t read this file' : now ? 'Building level…' : 'In line…';
     pills.append(badge);
+  } else if (picking) {
+    const add = (label, fn) => { const b = document.createElement('button'); b.className = 'pill hard'; b.textContent = label; b.setAttribute('aria-label', label + ': ' + s.title); b.addEventListener('click', e => { e.stopPropagation(); fn(); }); pills.append(b); };
+    add('Record', () => record(s));
+    idb.get('r:' + s.id).then(l => { if (l && l.length) add('Last take', () => openTake(s)); });
   } else for (const d of ['easy', 'normal', 'hard', 'expert']) {
     const b = document.createElement('button'); b.className = 'pill ' + d;
     const g = (best[s.id + '|' + d] || {}).grade;
@@ -570,7 +684,7 @@ function renderTracks() {
       ul.appendChild(h); arr.forEach(s => ul.appendChild(trackRow(s, best)));
     }
   }
-  renderStatus();
+  renderStatus(); renderRecCard();
 }
 
 async function play(track, d) {
@@ -582,10 +696,12 @@ async function play(track, d) {
   lastPlayed = track;
   setBg(track.demo ? '' : await coverOf(track));
   game = new Game(track, diff);
+  $('back10Btn').classList.add('hidden'); $('finishBtn').textContent = 'End song and see score';
   touchLane.clear();
   await game.start();
 }
 function quit() {
+  if (game && game.rec) game.keep(false);
   if (game) game.destroy(); game = null;
   ['pauseMenu', 'loading'].forEach(id => $(id).classList.add('hidden'));
   setBg('');
@@ -640,7 +756,15 @@ $('search').addEventListener('input', e => { query = e.target.value; renderTrack
 $('search').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
 $('pauseBtn').onclick = () => game && game.pause();
 $('resumeBtn').onclick = () => game && game.resume();
-$('restartBtn').onclick = () => { $('pauseMenu').classList.add('hidden'); if (lastPlayed) play(lastPlayed, diff); };
+$('restartBtn').onclick = () => { $('pauseMenu').classList.add('hidden'); if (game && game.rec) { const g = game; g.keep(false).then(() => record(g.track)); audioCtx(); return; } if (game && game.take) { startGame(new Game(game.track, 'normal', game.take, game.auto)); return; } if (lastPlayed) play(lastPlayed, diff); };
+$('back10Btn').onclick = () => game && game.rec && game.back10();
+$('recBtn').onclick = () => { const s = recSong(); if (s) record(s); else { picking = !picking; renderTracks(); } };
+$('recOther').onclick = () => { picking = !picking; renderTracks(); };
+$('takeCopy').onclick = copyTake;
+$('takeWatch').onclick = () => startGame(new Game(takeSong, 'normal', takeCur, true));
+$('takePlay').onclick = () => startGame(new Game(takeSong, 'normal', takeCur));
+$('takeAgain').onclick = () => record(takeSong);
+$('takeDone').onclick = quit;
 $('quitBtn').onclick = quit;
 $('finishBtn').onclick = () => { $('pauseMenu').classList.add('hidden'); game && game.finish(); };
 $('againBtn').onclick = () => lastPlayed && play(lastPlayed, diff);
@@ -688,7 +812,7 @@ renderSegs();
 
 // Pick up new versions by itself: Safari and home-screen apps can hold on to
 // an old page, so compare with version.json and reload onto a fresh URL.
-const VERSION = 23;
+const VERSION = 24;
 async function checkVersion() {
   // also inside Slop Arcade, where the phone often resumes the old page instead of loading it again
   if ((EMBED && window.top !== window) || build.busy || (game && game.state !== 'done')) return;
@@ -710,5 +834,5 @@ chartsReady.then(renderTracks);
 queueBuild();
 
 // a small hook for automated tests
-window.__ll = { LV, idb, packLevel, readID3, fromName, addFiles, get songs() { return songs; }, get game() { return game; }, play, chartFor, chartShift };
+window.__ll = { LV, idb, packLevel, readID3, fromName, addFiles, get songs() { return songs; }, get game() { return game; }, play, chartFor, chartShift, record, takeCode, openTake };
 })();

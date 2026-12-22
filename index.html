@@ -42,6 +42,15 @@
   </header>
   <p class="small pad readynote hidden" id="readyNote"></p>
 
+  <div id="recCard" class="wrap hidden" style="padding-top:0;padding-bottom:0">
+    <div class="card" style="margin:6px 0 14px">
+      <h2 style="font-size:18px;margin:0 0 6px">Write the track yourself</h2>
+      <p class="small" style="margin:0">The song plays with no notes. Tap the lanes the way it should feel, and hold for long notes. Your take saves when the song ends.</p>
+      <button id="recBtn" class="primary wide">Record</button>
+      <button id="recOther" class="ghost wide">Record another song</button>
+    </div>
+  </div>
+
   <div id="empty" class="wrap hidden">
     <div class="card hero">
       <div class="heroicon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></div>
@@ -86,6 +95,7 @@
   <div id="pauseMenu" class="overlay dim hidden">
     <h2>Paused</h2>
     <button id="resumeBtn" class="primary">Resume</button>
+    <button id="back10Btn" class="ghost hidden">Redo the last 10 seconds</button>
     <button id="restartBtn" class="ghost">Restart</button>
     <button id="finishBtn" class="ghost">End song and see score</button>
     <button id="quitBtn" class="ghost">Quit to songs</button>
@@ -125,6 +135,22 @@
   </div>
 </section>
 
+<!-- A recorded take -->
+<section id="take" class="screen hidden">
+  <div class="wrap center">
+    <h2>Your take is saved</h2>
+    <p id="takeSong" class="small"></p>
+    <p id="takeInfo"></p>
+    <button id="takeCopy" class="primary wide">Copy my take</button>
+    <p id="takeHelp" class="small"></p>
+    <textarea id="takeText" class="hidden" readonly rows="4" style="width:100%;font-size:16px" aria-label="Your take as text"></textarea>
+    <button id="takeWatch" class="ghost wide">Watch it back</button>
+    <button id="takePlay" class="ghost wide">Play it as a level</button>
+    <button id="takeAgain" class="ghost wide">Record it again</button>
+    <button id="takeDone" class="ghost wide">Back to songs</button>
+  </div>
+</section>
+
 <!-- Message dialog -->
 <div id="dialog" class="overlay dim hidden">
   <div class="card">
@@ -136,6 +162,6 @@
 
 <script src="analysis.js?v=22"></script>
 <script src="render.js?v=22"></script>
-<script src="app.js?v=23"></script>
+<script src="app.js?v=24"></script>
 </body>
 </html>

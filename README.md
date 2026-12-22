@@ -22,5 +22,8 @@ Settings: **Timing offset** (raise it if notes feel early; Bluetooth headphones 
 ## Melody levels
 `charts.json` holds levels transcribed ahead of time from the separated vocals and lead instruments of Ryan's songs (see `tools/melody`). A song that matches one always plays it instead of the automatic level, including songs added earlier; the list marks it "Melody".
 
+## Record a track
+"Write the track yourself" plays a song with no notes and saves what you tap (`Recorder` in app.js). **Copy my take** gives a text code; `tools/melody/take.py` turns it back into timed taps on the same time base as `charts.json`.
+
 ## Ready-made levels
 `levels.json` holds levels already built for Ryan's songs: notes and timing only, no audio. A file added on a new device that matches one (same file name and size, or same title and artist) is playable at once instead of being built. To regenerate it after a change to the level format (`LV` in app.js): serve this folder locally and run `node tools/build-levels.mjs <folder of songs>`.
