@@ -65,7 +65,7 @@ h1 span{display:block;font:600 21px/1 var(--mid);margin:12px 0 0 3px;text-transf
 .dif{min-height:78px;padding:12px 14px;text-align:left;background:rgba(242,239,233,.08);border-radius:4px}
 .dif b{display:block;font:400 26px/1.05 var(--big);text-transform:uppercase}.dif i{font-style:normal;color:var(--dim);font-size:14px}
 .dif.on{background:var(--hot);color:#140500}.dif.on i{color:#3b1000}.dif:active{filter:brightness(1.15)}
-/* the ride */
+/* playing */
 #game{overflow:hidden;touch-action:none;background:#000}
 #stage,#stage canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 #progress{position:absolute;left:0;right:0;top:0;height:3px;overflow:hidden}#progress i{display:block;height:100%;background:var(--ink);transform:scaleX(0);transform-origin:0 50%}
@@ -74,7 +74,6 @@ h1 span{display:block;font:600 21px/1 var(--mid);margin:12px 0 0 3px;text-transf
 #score{font:400 34px/1 var(--big);font-variant-numeric:tabular-nums;text-shadow:0 1px 14px rgba(0,0,0,.55)}
 #hudR{position:absolute;left:calc(var(--sl) + 21px);top:calc(var(--st) + 56px);display:grid;grid-template-columns:auto auto;gap:7px 9px;align-items:baseline;justify-content:start;font:600 19px/1 var(--mid);pointer-events:none;text-shadow:0 1px 10px rgba(0,0,0,.6);transition:opacity .4s}#hudR.off,.flat #hudR,.flat #call,.flat #hint{opacity:0}
 #mult{opacity:.75}#mult.hot{opacity:1;color:var(--acc,#fff)}
-#armor{grid-column:1/-1;display:flex;gap:4px}#armor i{width:20px;height:6px;background:rgba(255,255,255,.22);transform:skewX(-20deg)}#armor i.on{background:var(--ink)}
 #call{position:absolute;left:0;right:0;top:27%;text-align:center;font:400 30px/1 var(--big);pointer-events:none;opacity:0;animation:call .5s ease-out;text-shadow:0 1px 18px rgba(0,0,0,.5)}#call.c-mid{font-size:22px;color:rgba(255,255,255,.8)}#call.c-bad{color:#ff6b57}#call.c-top{color:#fff}
 @keyframes call{0%{opacity:1;transform:scale(1.14)}25%{opacity:1;transform:none}100%{opacity:0}}
 #hint{position:absolute;left:0;right:0;bottom:calc(var(--sb) + 15%);text-align:center;font:600 27px/1.1 var(--mid);opacity:0;transition:opacity .2s;pointer-events:none;text-shadow:0 1px 14px rgba(0,0,0,.8)}#hint.on{opacity:1}
@@ -86,10 +85,10 @@ h1 span{display:block;font:600 21px/1 var(--mid);margin:12px 0 0 3px;text-transf
 input[type=range]{width:100%;height:36px;margin:0;accent-color:var(--hot)}
 .tick{display:flex;align-items:center;gap:14px;min-height:50px}.tick input{width:24px;height:24px;accent-color:var(--hot);flex:none}
 .res{padding-left:calc(var(--sl) + 38px);display:flex;flex-direction:column;justify-content:flex-end;min-height:100%}
-#resHead{font:600 21px/1 var(--mid)}#grade{font:400 clamp(130px,46vw,230px)/.92 var(--big);margin:6px 0 10px -4px;text-shadow:0 6px 50px rgba(0,0,0,.5)}#grade.fail{font-size:clamp(100px,32vw,170px)}
+#resHead{font:600 21px/1 var(--mid)}#grade{font:400 clamp(130px,46vw,230px)/.92 var(--big);margin:6px 0 10px -4px;text-shadow:0 6px 50px rgba(0,0,0,.5)}
 .res h2{font:600 31px/1.08 var(--mid)}#resArtist,#takeSong{color:var(--dim)}
 .stats{display:grid;grid-template-columns:1.5fr 1fr 1.2fr 1fr;gap:12px;margin:20px 0 4px}.stats b{display:block;font:400 25px/1.1 var(--big)}.stats span{color:var(--dim);font-size:13.5px}
 .res .go{margin-top:20px}
 textarea{width:100%;font-size:16px;background:var(--panel);border:1px solid var(--hair);margin-top:10px;-webkit-user-select:text;user-select:text}
-@media (orientation:landscape) and (max-height:520px){.top{min-height:110px}h1{font-size:62px}#grade{font-size:110px}.res{justify-content:center}.over{align-items:center}.card{border-radius:10px;max-height:94%}.difs{grid-template-columns:repeat(4,1fr)}#call{top:12%}#intro{top:18%}.shTop{margin-bottom:12px}}
+@media (orientation:landscape) and (max-height:520px){.top{min-height:110px}h1{font-size:62px}#grade{font-size:110px}.res{justify-content:center}.over{align-items:center}.card{border-radius:10px;max-height:94%}.difs{grid-template-columns:repeat(4,1fr)}#call{top:12%}#intro{top:27%}.shTop{margin-bottom:12px}}
 @media (prefers-reduced-motion:reduce){.card,.over{animation:none}}

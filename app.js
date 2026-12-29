@@ -1,7 +1,7 @@
-/* TapTap: a rhythm shooter on rails, built from your own music files.
+/* TapTap: a three-lane tapping game, built from your own music files.
    Plain script, no build step. Sections:
    1. helpers + storage      2. your songs: tags, import, silent level building
-   3. clock + demo song      4. the ride (shoot, hold, dodge)
+   3. clock + demo song      4. playing (tap and hold)
    5. recording a take       6. screens / UI wiring
    Songs stay on this device (IndexedDB). analysis.js listens to added songs,
    groove.js turns what it hears into beat maps, world.js draws. */
@@ -16,7 +16,7 @@ const store = {
   del(k) { try { localStorage.removeItem('ll_' + k); } catch {} },
 };
 const EMBED = !!window.LL_EMBED;          // running inside Claude
-const settings = { offset: store.get('offset', 0), gun: store.get('gun', 'auto'), safe: store.get('safe', false), shake: store.get('shake', true) };
+const settings = { offset: store.get('offset', 0), taps: store.get('hitSounds', false), shake: store.get('shake', true) };
 // v18: Spotify is gone; clear what it left behind, once
 if (!store.get('v18', false)) {
   for (const k of ['tok', 'clientId', 'clips', 'quick', 'listened', 'files', 'saved', 'genres', 'bpm', 'best', 'lvlv', 'learn', 'micBlocked', 'buildDevice', 'playMode2', 'groupBy', 'verifier']) store.del(k);
@@ -24,10 +24,10 @@ if (!store.get('v18', false)) {
   store.set('v18', true);
 }
 const DIFF = {
-  easy:   { approach: 1650, label: 'Easy',   lanes: 3, sub: 'Can\'t lose' },
-  normal: { approach: 1450, label: 'Normal', lanes: 3, sub: 'Can\'t lose' },
-  hard:   { approach: 1250, label: 'Hard',   lanes: 3, sub: 'Armor matters' },
-  expert: { approach: 1100, label: 'Expert', lanes: 3, sub: 'Armor matters' },
+  easy:   { approach: 1650, label: 'Easy',   lanes: 3, sub: 'Beats only' },
+  normal: { approach: 1400, label: 'Normal', lanes: 3, sub: 'The groove' },
+  hard:   { approach: 1200, label: 'Hard',   lanes: 3, sub: 'Fuller, more doubles' },
+  expert: { approach: 1050, label: 'Expert', lanes: 3, sub: 'Every hit' },
 };
 const theme = () => ({ name: 'Midnight', colors: ['#dfe3ff', '#aab4ff', '#7f8cff', '#c4cbff'], ink: '#b8c0ff' });   // the recording screen
 const WIN = { perfect: 55, great: 105, good: 165 };   // ms either side
@@ -140,7 +140,7 @@ async function hostedFor(s) {
 // matches one uses it, also when it was added long ago; every other song gets
 // its map from the same rules, fed by what the phone heard in the file.
 let charts = [];
-const chartsReady = fetch('charts-30.json').then(r => r.ok ? r.json() : null)
+const chartsReady = fetch('charts-31.json').then(r => r.ok ? r.json() : null)
   .then(j => { if (j && j.format === 2) charts = j.songs; }).catch(() => {});
 const chartFor = s => s.demo ? null : charts.find(c => c.id === s.id) || charts.find(c => c.size === s.size) ||
   charts.find(c => norm(c.title) === norm(s.title) && norm(c.artist) === norm(s.artist) && Math.abs(c.dur - s.dur) < 1500) || null;
@@ -316,12 +316,10 @@ function scheduleDemoSong(c, out, t0, bpm, bars) {
 }
 
 
-/* ---------- 4. the ride ----------
-   You are carried forward at a steady speed tied to the beat. Every target has
-   a time, a lane (left, middle, right) and stands exactly where it will be
-   DIST metres ahead of you at that time. Left thumb, right thumb: a tap fires
-   at the next target in that third of the screen, so aiming is never fiddly. */
-const DIST = 6.4;
+/* ---------- 4. playing ----------
+   Notes come down three lanes; tap a lane when the note sits in its ring, keep
+   the finger down on a long one. The place you glide through is only a view:
+   it moves twelve metres a bar and changes with the parts of the song. */
 let game = null;
 let world = null, worldP = null;
 // the 3D world is made once and kept
@@ -334,20 +332,15 @@ function getWorld() {
 // which of the two pictures is on: the ride (3D) or the recording board (2D)
 function stage(three) { $('gl').classList.toggle('hidden', !three); $('cv').classList.toggle('hidden', three); $('game').classList.toggle('flat', !three); }
 
-/* gun and impact sounds, made once from noise and a falling tone */
+/* tap sounds (off unless switched on), made once from noise and a falling tone */
 const snd = {
   ok: false,
   make(c) {
-    if (this.ok) return; this.ok = true; const sr = c.sampleRate, buf = (sec, f) => { const b = c.createBuffer(1, Math.round(sec * sr), sr), d = b.getChannelData(0); let ph = 0, lp = 0; for (let i = 0; i < d.length; i++) { const t = i / sr; d[i] = f(t, dp => (ph += dp / sr * 2 * Math.PI, Math.sin(ph)), (x, a) => (lp += (x - lp) * a)); } return b; }, n = () => Math.random() * 2 - 1;
-    const sat = x => Math.tanh(x * 1.6);
-    this.shot = [0, 1, 2].map(i => buf(0.26, (t, s, l) => sat(l(n(), 0.55 - 0.08 * i) * Math.exp(-t * 46) * 1.5 + s(62 + 190 * Math.exp(-t * 42)) * Math.exp(-t * 19) * 0.95 + n() * Math.exp(-t * 260) * 0.8) * 0.75));
-    this.kill = [0, 1, 2].map(i => buf(0.34, (t) => (Math.sin(t * 6.283 * (2100 + 330 * i)) * 0.35 + Math.sin(t * 6.283 * (3170 + 410 * i)) * 0.25 + n() * 0.5 * Math.exp(-t * 40)) * Math.exp(-t * 17) * 0.34));
-    this.tick_ = buf(0.05, t => n() * Math.exp(-t * 160) * 0.5);
-    this.hurt = buf(0.5, (t, s, l) => sat(s(70 * Math.exp(-t * 5) + 32) * Math.exp(-t * 8) + l(n(), 0.12) * Math.exp(-t * 14)) * 0.9);
-    this.wind = buf(0.42, (t, s, l) => l(n(), 0.05 + 0.25 * Math.sin(Math.min(1, t / 0.42) * Math.PI)) * Math.sin(Math.min(1, t / 0.42) * Math.PI) ** 2 * 0.8);
+    if (this.ok) return; this.ok = true; const sr = c.sampleRate, buf = (sec, f) => { const b = c.createBuffer(1, Math.round(sec * sr), sr), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = f(i / sr); return b; }, n = () => Math.random() * 2 - 1;
+    this.tap = [0, 1, 2].map(i => buf(0.09, t => (Math.sin(6.283 * (330 + 110 * i) * t) * Math.exp(-t * 60) * 0.7 + n() * Math.exp(-t * 420) * 0.5)));
+    this.done = buf(0.3, t => (Math.sin(6.283 * 880 * t) + Math.sin(6.283 * 1320 * t) * 0.6) * Math.exp(-t * 16) * 0.3);
   },
-  on() { if (settings.gun === 'on') return true; if (settings.gun === 'off') return false; return !(actx && ((actx.outputLatency || 0) + (actx.baseLatency || 0)) > 0.13); },
-  play(b, vol = 1, pan = 0) { if (!actx || !this.on()) return; try { const s = actx.createBufferSource(), g = actx.createGain(); s.buffer = Array.isArray(b) ? b[Math.floor(Math.random() * b.length)] : b; s.playbackRate.value = 0.96 + Math.random() * 0.08; g.gain.value = vol; s.connect(g); if (actx.createStereoPanner) { const p = actx.createStereoPanner(); p.pan.value = pan; g.connect(p).connect(actx.destination); } else g.connect(actx.destination); s.start(); } catch {} },
+  play(b, vol, pan) { if (!actx || !settings.taps) return; try { const s = actx.createBufferSource(), g = actx.createGain(); s.buffer = b; g.gain.value = vol; s.connect(g); if (actx.createStereoPanner) { const p = actx.createStereoPanner(); p.pan.value = pan; g.connect(p).connect(actx.destination); } else g.connect(actx.destination); s.start(); } catch {} },
 };
 
 // the world's colours come from the album cover
@@ -376,9 +369,8 @@ const unpackChart = f => { let t = 0; const L = []; for (let i = 0; i < f.length
 class Ride {
   constructor(track, diff, auto) {
     this.track = track; this.diff = diff; this.cfg = DIFF[diff]; this.auto = !!auto; this.shift = 0; this.state = 'loading';
-    this.notes = []; this.first = 0; this.score = 0; this.combo = 0; this.maxCombo = 0; this.mult = 1; this.maxArmor = this.armor = diff === 'hard' ? 6 : diff === 'expert' ? 5 : 4;
-    this.counts = { perfect: 0, great: 0, good: 0, miss: 0 }; this.dodged = 0; this.hits = 0; this.touch = new Map(); this.lean = 0; this.duck = 0; this.leanTo = 0; this.duckTo = 0; this.until = 0; this.heldKeys = new Set();
-    this.lastSide = 1; this.kills = 0; this.dt = []; this.seen = store.get('seen30', { tap: 0, hold: 0, dodge: 0 });
+    this.notes = []; this.first = 0; this.score = 0; this.combo = 0; this.maxCombo = 0; this.mult = 1; this.lanes = 3;
+    this.counts = { perfect: 0, great: 0, good: 0, miss: 0 }; this.touch = new Map(); this.dt = []; this.seen = store.get('seen31', { tap: 0, hold: 0 });
   }
   async start() {
     showScreen('game'); stage(true); $('hudR').classList.add('off'); this.paintHud(true);
@@ -394,98 +386,72 @@ class Ride {
       })()]); w = ww; [buffer, an] = pack;
     } catch (e) { $('loading').classList.add('hidden'); if (this.state === 'done') return; await dialog('Couldn\'t load this song', 'Try adding the file again.'); return quit(); }
     if (this.state === 'done') return;
-    if (!w) { $('loading').classList.add('hidden'); await dialog('3D is not available here', 'This phone or browser can\'t draw the ride (it needs WebGL 2). Try updating iOS or Chrome.'); return quit(); }
+    if (!w) { $('loading').classList.add('hidden'); await dialog('3D is not available here', 'This phone or browser can\'t draw the game (it needs WebGL 2). Try updating iOS or Chrome.'); return quit(); }
     this.w = w; w.resize(); await chartsReady; if (this.state === 'done') return;
     const mc = chartFor(this.track); let lv, parts, per, ph;
     if (mc) { this.shift = chartShift(buffer, mc.ref); lv = unpackChart(mc.levels[this.diff]); parts = mc.parts; per = mc.period; ph = mc.phase; }
     else { const m = this.track.demo ? (DEMO.map || (DEMO.map = TTGroove.build(TTGroove.hear(an, LLAnalysis.gridT, LLAnalysis.beatAt)))) : TTGroove.build(TTGroove.hear(an, LLAnalysis.gridT, LLAnalysis.beatAt)); lv = m[this.diff]; parts = m.parts; per = an.period; ph = an.phase; }
     this.duration = buffer.duration * 1000; this.energy = an.energy || null; this.period = 60000 / per >= 152 ? per * 2 : per; this.phase = ph + this.shift;
-    // twelve metres go by every two beats, so arches and lamps pass in time
-    const p0 = parts.length > 1 ? parts[1][0] : ph; this.v = TTWorld.L / (2 * this.period); this.t0 = p0 + this.shift; this.pos = t => (t - this.t0) * this.v;
+    // twelve metres go by every bar, so arches and lamps pass in time
+    const p0 = parts.length > 1 ? parts[1][0] : ph; this.v = TTWorld.L / (4 * this.period); this.t0 = p0 + this.shift; this.pos = t => (t - this.t0) * this.v;
     w.setSections(plan(parts, await songPalette(this.track), hashStr(this.track.id || 'demo'), t => this.pos(t + this.shift)));
-    let r = hashStr(this.track.title + this.diff); const rnd = () => (r = Math.imul(r ^ r >>> 15, 0x2c1b3c6d) + 0x3c6ef372 >>> 0) / 4294967296;
-    this.notes = lv.map(([time, lane, len, kind]) => { const t = time + this.shift, a = rnd(), b = rnd(); return { time: t, lane, len: len || 0, kind, state: 0, s: this.pos(t) + (kind ? 0 : DIST), dx: (a - 0.5) * 0.5, seed: b, way: a < 0.45 ? 0 : a < 0.72 ? 1 : 2, die: 0, flash: 0 }; });
-    for (const n of this.notes) if (n.len) n.way = 0;
-    this.targets = this.notes.filter(n => !n.kind); this.total = this.notes.length; w.fade = 0; w.hurt = 0; w.lean = w.duck = 0; this.lastPerf = performance.now(); this.i0 = 0;
+    this.notes = lv.filter(n => !n[3]).map(([time, lane, len]) => ({ time: time + this.shift, lane, len: len || 0, state: 0 }));
+    this.notes.forEach((n, i) => { const m = this.notes[i + 1]; if (m && m.time === n.time && m.lane !== n.lane) n.pair = true; });
+    this.total = this.notes.length; w.fade = 0; w.hurt = 0; w.fx.length = 0; w.press = [0, 0, 0]; w.fl = [0, 0, 0]; this.lastPerf = performance.now();
     this.clock = new ClipClock(buffer); await this.clock.start(); this.state = 'play'; $('loading').classList.add('hidden'); $('hudR').classList.remove('off');
     const it = $('intro'); it.classList.remove('hidden', 'play'); void it.offsetWidth; it.classList.add('play'); this.raf = requestAnimationFrame(this.frame);
   }
   t() { return this.clock ? this.clock.now() - settings.offset : -LEAD_IN; }
-  laneX(l) { return (l - 1) * this.w.laneX; }
-  // ---- shooting ----
+  // ---- tapping ----
+  // the lane under the finger; on Easy and Normal a finger near a line counts for both sides of it
+  laneAt(x) { const g = this.w.geo, f = (x - g.left) / g.lw, l = Math.max(0, Math.min(2, Math.floor(f))), o = Math.round(f); return [l, o > 0 && o < 3 && Math.abs(f - o) < 0.2 ? (o === l ? l - 1 : l + 1) : -1]; }
   pick(lane, now) {
-    let best = null, bs = 1e9; const easy = this.diff === 'easy' || this.diff === 'normal';
-    for (let i = this.first; i < this.notes.length; i++) { const n = this.notes[i], d = n.time - now; if (d > 300) break; if (n.state || n.kind || d < -WIN.good) continue; const other = n.lane !== lane; if (other && (Math.abs(d) > (easy ? WIN.great : 70) || Math.abs(n.lane - lane) > 1)) continue; const sc = Math.abs(d) + (other ? 220 : 0) + (d > 0 ? 0 : -20); if (sc < bs) { bs = sc; best = n; } }
+    let best = null, bd = WIN.good + 1;
+    for (let i = this.first; i < this.notes.length; i++) { const n = this.notes[i], d = n.time - now; if (d > WIN.good) break; if (n.state || n.lane !== lane) continue; if (Math.abs(d) < bd) { bd = Math.abs(d); best = n; } }
     return best;
   }
-  dodgeNear(now) { for (let i = this.first; i < this.notes.length; i++) { const n = this.notes[i], d = n.time - now; if (d > 650) break; if (n.kind && !n.state && d > -140) return n; } return null; }
-  press(x, y, id) {
-    if (this.state !== 'play' || this.auto) return; const now = this.t(), W = this.w.w, lane = x < W * 0.36 ? 0 : x > W * 0.64 ? 2 : 1, T_ = { x, y, at: performance.now(), swiped: false, hold: null }; this.touch.set(id, T_);
-    this.fire(lane, now, T_, x < W / 2 ? -1 : 1);
+  press(x, id) { if (this.state !== 'play' || this.auto) return; const [l, near] = this.laneAt(x); this.tap(l, id, this.t(), near); }
+  tap(lane, id, now, near = -1) {
+    const easy = this.diff === 'easy' || this.diff === 'normal'; let n = this.pick(lane, now); if (!n && near >= 0 && easy) { n = this.pick(near, now); if (n) lane = near; }
+    const T_ = { lane, hold: null }; this.touch.set(id, T_); snd.play(snd.tap && snd.tap[lane], n ? 0.4 : 0.15, (lane - 1) * 0.4);
+    if (!n) { if (!easy && this.combo) { const d = this.notes[this.first]; if (d && d.time - now < 1500) { this.combo = 0; this.mult = 1; this.say('NO NOTE', 'mid'); } } return; }   // tapping an empty lane ends the streak
+    const err = now - n.time, d = Math.abs(err), j = d <= WIN.perfect ? 'perfect' : d <= WIN.great ? 'great' : 'good';
+    if (n.len) { n.state = 1; n.tick = now; T_.hold = n; this.w.fl[lane] = 1; } else { n.state = 2; n.hit = true; } this.w.hit(lane, false, j); this.award(j, err, n);
   }
-  fire(lane, now, touch, side) {
-    const n = this.pick(lane, now); if (lane === 1 && !touch.key) side = touch.x < this.w.w / 2 ? -1 : 1; if (lane !== 1) side = lane - 1;
-    if (!n) { if (this.dodgeNear(now)) return; const s = this.pos(now) + 26; this.w.shoot(side, this.laneX(lane) * 1.6, 2.2, s, this.w.time); this.w.sparks(this.laneX(lane) * 1.6, 2.2, s, this.w.time); snd.play(snd.shot, 0.16, side * 0.4); return; }
-    const err = now - n.time, d = Math.abs(err), j = d <= WIN.perfect ? 'perfect' : d <= WIN.great ? 'great' : d <= WIN.good ? 'good' : 'early';
-    this.shootAt(n, side); if (n.len) { n.state = 1; n.side = side; n.tick = now; touch.hold = n; this.award(j, err, n); } else { this.kill(n); this.award(j, err, n); }
-  }
-  shootAt(n, side, soft) { const x = this.laneX(n.lane) + n.dx * 0.6, y = n.len ? 1.5 : 1.32; this.w.shoot(side, x, y, n.s, this.w.time); snd.play(snd.shot, soft ? 0.22 : 0.42, side * 0.35); this.lastSide = side; }
-  kill(n) { n.state = 2; n.die = 0.001; this.kills++; this.w.burst(this.laneX(n.lane) + n.dx * 0.6, 1.25, n.s, !!n.len, this.w.time); snd.play(snd.kill, 0.3, (n.lane - 1) * 0.4); }
   release(id) {
     const T_ = this.touch.get(id); if (!T_) return; this.touch.delete(id); const n = T_.hold; if (!n || n.state !== 1) return;
-    if (this.t() < n.time + n.len - 140) { n.state = 2; n.broke = true; this.say('LET GO', 'bad'); this.counts.miss++; this.lose(false); } else this.holdDone(n);
+    if (this.t() < n.time + n.len - 140) { n.state = 2; n.broke = true; this.say('LET GO', 'bad'); this.counts.miss++; this.lose(); } else this.holdDone(n);
   }
-  holdDone(n) { if (n.state !== 1) return; this.kill(n); this.score += 250 * this.mult; this.up(2); this.say('DOWN', 'top'); for (const T_ of this.touch.values()) if (T_.hold === n) T_.hold = null; }
-  // ---- dodging ----
-  move(x, y, id) {
-    const T_ = this.touch.get(id); if (!T_ || T_.swiped || this.state !== 'play') return; const dx = x - T_.x, dy = y - T_.y, th = Math.max(20, this.w.w * 0.055); if (Math.max(Math.abs(dx), dy) < th || performance.now() - T_.at > 420) return;
-    T_.swiped = true; if (T_.hold) return;
-    const n = this.dodgeNear(this.t()), low = n && n.lane === 1 ? 2.2 : n ? 0.6 : 1; this.dodge(dy * low > Math.abs(dx) ? 1 : dx > 0 ? 2 : 0);   // a slanted swipe leans towards what the wall needs
-  }
-  // dir: where you go. 0 left, 1 down, 2 right
-  dodge(dir) {
-    if (this.state !== 'play') return; const now = this.t(); this.leanTo = dir === 1 ? 0 : dir - 1; this.duckTo = dir === 1 ? 1 : 0; this.move_ = { dir, at: now }; const n = this.dodgeNear(now); this.until = now + 420; if (n) this.until = Math.max(this.until, n.time + 170); snd.play(snd.wind, 0.35, this.leanTo * 0.5);
-  }
-  safe(n) { const m = this.move_; if (!m || n.time - m.at > 720 || n.time - m.at < -150) return false; return n.lane === 1 ? m.dir === 1 : n.lane === 0 ? m.dir === 2 : m.dir === 0; }
+  holdDone(n) { if (n.state !== 1) return; n.state = 2; n.hit = true; this.w.hit(n.lane, true); snd.play(snd.done, 0.3, (n.lane - 1) * 0.4); this.score += 200 * this.mult; for (const T_ of this.touch.values()) if (T_.hold === n) T_.hold = null; if (this.seen.hold < 9) this.seen.hold++; }
   // ---- score ----
-  up(n) { this.combo += n; this.maxCombo = Math.max(this.maxCombo, this.combo); this.mult = Math.min(8, 1 + Math.floor(this.combo / 12)); if (this.combo % 20 < n && this.armor < this.maxArmor) { this.armor++; this.say('ARMOR UP', 'top'); } }
-  award(j, err, n) {
-    const pts = { perfect: 300, great: 200, good: 100, early: 50 }[j]; this.counts[j === 'early' ? 'good' : j]++; this.hits++; this.score += pts * this.mult;
-    if (j === 'early') { this.combo = Math.max(0, this.combo); this.say('TOO SOON', 'mid'); } else { this.up(1); this.say(j === 'perfect' ? 'ON BEAT' : err < 0 ? 'EARLY' : 'LATE', j === 'perfect' ? 'top' : 'mid'); }
-    if (this.seen.tap < 12) { this.seen.tap++; }
+  award(j, err) {
+    this.counts[j]++; this.combo++; this.maxCombo = Math.max(this.maxCombo, this.combo); this.mult = Math.min(4, 1 + Math.floor(this.combo / 10)); this.score += PTS[j] * this.mult;
+    this.say(j === 'perfect' ? 'PERFECT' : err < 0 ? 'EARLY' : 'LATE', j === 'perfect' ? 'top' : 'mid'); if (this.seen.tap < 12) this.seen.tap++;
   }
-  lose(hurt) {
-    this.combo = 0; this.mult = 1; if (!hurt) return; if (settings.shake) this.w.shake = 1; this.w.hurt = 1; snd.play(snd.hurt, 0.5); const at = this.t(); if (at - (this.hurtAt || -1e9) < 900) return; this.hurtAt = at; if (this.armor > 0) this.armor--;
-    if (this.armor <= 0 && !settings.safe && !this.auto && (this.diff === 'hard' || this.diff === 'expert')) this.down(); 
-  }
+  lose() { this.combo = 0; this.mult = 1; }
   say(text, cls) { const e = $('call'); if (this.sayT !== text) { this.sayT = text; e.textContent = text; } e.className = 'c-' + cls; e.style.animation = 'none'; void e.offsetWidth; e.style.animation = ''; }
-  async down() { if (this.state !== 'play') return; this.state = 'down'; this.failed = true; this.downAt = performance.now(); this.say('SHOT DOWN', 'bad'); try { const c = this.clock, t = actx.currentTime; c.src.playbackRate.linearRampToValueAtTime(0.35, t + 1.1); c.gain.gain.linearRampToValueAtTime(0.0001, t + 1.3); } catch {} setTimeout(() => this.finish(), 1500); }
   hint(t) { if (this.hintT === t) return; this.hintT = t; const e = $('hint'); e.textContent = t || ''; e.classList.toggle('on', !!t); }
   paintHud(all) {
     if (all || this.score !== this._s) { this._s = this.score; $('score').textContent = this.score.toLocaleString(); }
     if (all || this.combo !== this._c) { this._c = this.combo; $('combo').textContent = this.combo > 1 ? this.combo : ''; }
     if (all || this.mult !== this._m) { this._m = this.mult; $('mult').textContent = '×' + this.mult; $('mult').classList.toggle('hot', this.mult > 1); }
-    if (all || this.armor !== this._a) { this._a = this.armor; [...$('armor').children].forEach((c, i) => { c.classList.toggle('on', i < this.armor); c.classList.toggle('hidden', i >= this.maxArmor); }); }
   }
   // ---- clock ----
   async pause() { if (this.state !== 'play') return; this.state = 'paused'; for (const id of [...this.touch.keys()]) this.touch.delete(id); await this.clock.pause(); cancelAnimationFrame(this.raf); $('pauseMenu').classList.remove('hidden'); }
   // come back in two beats early, so there is time to get your thumbs down
-  async resume() { $('pauseMenu').classList.add('hidden'); const back = this.clock.now(); if (back > 1500) this.clock.seek(back - Math.min(1600, this.period * 3)); else await this.clock.resume(); for (const n of this.notes) if (n.state === 1) { n.state = 0; } this.state = 'play'; this.lastPerf = performance.now(); this.raf = requestAnimationFrame(this.frame); }
+  async resume() { $('pauseMenu').classList.add('hidden'); const back = this.clock.now(); if (back > 1500) this.clock.seek(back - Math.min(1600, this.period * 3)); else await this.clock.resume(); for (const n of this.notes) if (n.state === 1) n.state = 0; this.state = 'play'; this.lastPerf = performance.now(); this.raf = requestAnimationFrame(this.frame); }
   destroy() { this.state = 'done'; cancelAnimationFrame(this.raf); if (this.clock) this.clock.stop(); $('loading').classList.add('hidden'); $('intro').classList.add('hidden'); }
-  async finish() { if (this.state === 'done') return; const was = this.state; this.state = 'done'; cancelAnimationFrame(this.raf); if (this.clock && was !== 'loading') this.clock.stop(); $('intro').classList.add('hidden'); this.hint(''); store.set('seen30', this.seen); this.pct = this.duration ? Math.max(0, Math.min(1, this.t() / this.duration)) : 0; showResults(this); }
+  async finish() { if (this.state === 'done') return; const was = this.state; this.state = 'done'; cancelAnimationFrame(this.raf); if (this.clock && was !== 'loading') this.clock.stop(); $('intro').classList.add('hidden'); this.hint(''); store.set('seen31', this.seen); this.pct = this.duration ? Math.max(0, Math.min(1, this.t() / this.duration)) : 0; showResults(this); }
 
   // the computer plays perfectly (tests and pictures)
-  play_(now) {
-    for (let i = this.first; i < this.notes.length; i++) { const n = this.notes[i]; if (n.time > now + (n.kind ? 260 : 0)) break; if (n.kind) { if (!n.did) { n.did = 1; this.dodge(n.lane === 1 ? 1 : n.lane === 0 ? 2 : 0); } } else if (n.state === 0) this.fire(n.lane, n.time, { x: n.lane ? 1e4 : 0, key: 1, hold: null }, n.lane === 1 ? (this.lastSide = -this.lastSide) : n.lane - 1); }
-  }
+  play_(now) { for (let i = this.first; i < this.notes.length; i++) { const n = this.notes[i]; if (n.time > now) break; if (n.state === 0) this.tap(n.lane, 'a' + n.lane, n.time); } for (const [id, T_] of this.touch) if (!T_.hold) { T_.k = (T_.k || 0) + 1; if (T_.k > 5) this.touch.delete(id); } }
   rules(now) {
     if (this.auto) this.play_(now);
-    while (this.first < this.notes.length && this.notes[this.first].state >= 2 && !(this.notes[this.first].die > 0 && this.notes[this.first].die < 1)) this.first++;
+    while (this.first < this.notes.length && this.notes[this.first].state >= 2 && this.notes[this.first].time + this.notes[this.first].len < now - 700) this.first++;
     for (let i = this.first; i < this.notes.length; i++) {
-      const n = this.notes[i]; if (n.time - now > 0) break;
-      if (n.kind) { if (n.state) continue; if (this.safe(n)) { if (now >= n.time) { n.state = 3; this.dodged++; this.score += 200 * this.mult; this.counts.perfect++; this.hits++; this.up(1); this.say('CLEAN', 'top'); if (this.seen.dodge < 9) this.seen.dodge++; } } else if (now > n.time + 130) { n.state = 3; this.counts.miss++; this.say('HIT', 'bad'); this.w.burst(0, 1.4, this.pos(now) + 1.6, true, this.w.time); this.lose(true); } continue; }
-      if (n.state === 0 && now - n.time > WIN.good) { n.state = 2; n.missed = true; this.counts.miss++; this.say('MISSED', 'bad'); this.lose(true); }
-      if (n.state === 1) { if (now >= n.time + n.len) this.holdDone(n); else if (now - n.tick > this.period / 4) { n.tick += this.period / 4; n.flash = 1; this.shootAt(n, n.side, true); this.w.sparks(this.laneX(n.lane), 1.3 + Math.random() * 0.3, n.s - 0.3, this.w.time); this.score += 10 * this.mult; } }
+      const n = this.notes[i]; if (n.time > now) break;
+      if (n.state === 0 && now - n.time > WIN.good) { n.state = 2; n.missed = true; this.counts.miss++; this.say('MISS', 'bad'); this.lose(); }
+      if (n.state === 1) { if (now >= n.time + n.len) this.holdDone(n); else if (now - n.tick > this.period / 4) { n.tick += this.period / 4; this.w.spark(n.lane); this.score += 10 * this.mult; } }
     }
     const last = this.notes[this.notes.length - 1]; if ((last && now > last.time + last.len + 2600) || now > this.duration - 250 || (this.clock && this.clock.ended)) this.finish();
   }
@@ -497,23 +463,16 @@ class Ride {
     const pw = Math.round(Math.max(0, Math.min(1000, 1000 * now / (this.duration || 1)))); if (pw !== this._pw) { this._pw = pw; $('progress').firstChild.style.transform = `scaleX(${pw / 1000})`; }
   };
   see(now, dt) {
-    const w = this.w, A = this.cfg.approach, s = this.pos(now), men = [], rings = [], obst = []; let hint = '';
+    const w = this.w, A = this.cfg.approach, list = []; let hint = '';
     for (let i = this.first; i < this.notes.length; i++) {
-      const n = this.notes[i], d = n.time - now; if (d > 3600) break;
-      if (n.kind) { obst.push({ s: n.s, dir: n.lane, y: 0 }); if (d > 0 && d < 1500 && this.seen.dodge < 5 && !n.did) hint = n.lane === 1 ? 'Swipe down' : n.lane === 0 ? 'Swipe right' : 'Swipe left'; continue; }
-      if (d > A * 1.18) continue; if (n.die > 0) { n.die += dt * 3.4; if (n.die >= 1) continue; } if (n.state === 2 && !n.die && n.s < s + 0.4) continue;
-      const k = Math.max(0, Math.min(1, (A * 1.18 - d) / (A * 0.5))), X = this.laneX(n.lane) + n.dx; let x = X, y = 0, air = 0, aim = Math.max(0, Math.min(1, (A * 0.62 - d) / (A * 0.22))), walk = now * 0.011 + n.seed * 9, yaw = 0; const side = n.lane === 1 ? (n.seed < 0.5 ? -1 : 1) : n.lane - 1;
-      if (k < 1) { const q = 1 - (1 - k) * (1 - k); if (n.way === 0) { y = (1 - q) * (1 - q) * 6.5; air = Math.min(1, (1 - q) * 2.2); } else if (n.way === 1) { x = X + side * (1 - q) * 3.4; y = Math.sin(q * Math.PI) * 0.9 * (1 - q); air = (1 - q) * 0.6; yaw = -side * (1 - q) * 1.2; } else { x = X + side * (1 - k) * 1.5; yaw = -side * (1 - k) * 0.7; } }
-      if (n.way === 2 && k >= 1 && aim < 1) walk = now * 0.013 + n.seed * 9; const px = X - w.lean * 1.9; yaw += Math.atan2(-px, Math.max(1.5, n.s - s)) * -1 * aim; n.flash = Math.max(0, n.flash - dt * 9); const heavy = !!n.len;
-      let zs = n.s; if (n.state === 1) zs = Math.max(n.s, s + DIST * 1.08); n.sv = zs; if (n.state === 1) n.s = zs;
-      men.push({ x, y, s: zs, walk, aim, air, die: n.die, seed: n.seed, heavy, flash: n.flash, yaw, scale: heavy ? 1.28 : 1.2 });
-      if (!n.die && !n.missed && !n.broke && (n.state === 0 || n.state === 1)) { const q = d / (this.period * 1.15); if (n.state === 1) rings.push({ x, y: y + 1.55, s: zs - 0.4, t: 0, a: 1, heavy: true, hold: Math.max(0, Math.min(1, (now - n.time) / n.len)), r: 1.7 }); else if (q < 1) rings.push({ x, y: y + (heavy ? 1.6 : 1.42), s: zs - 0.3, t: q, a: Math.min(1, (1 - q) * 3), heavy, r: heavy ? 1.85 : 1.6 }); if (d < 900 && d > -100 && !hint) { if (heavy && this.seen.hold < 3) hint = 'Hold until it drops'; else if (this.seen.tap < 6) hint = 'Tap when the ring closes'; } }
-      if (heavy && n.state === 1 && now > n.time + n.len * 0.8 && !n.sh) { n.sh = 1; this.seen.hold++; }
+      const n = this.notes[i], u = (n.time - now) / A; if (u > 1.03) break; if (n.hit) continue; const e = (n.time + n.len - now) / A; if (e < -0.3) continue; const dead = !!(n.missed || n.broke), on = n.state === 1;
+      list.push({ l: n.lane, u: on ? 0 : n.broke ? Math.min(u, -0.02) : u, u1: n.len ? e : undefined, on, dead, pair: n.pair && !dead });
+      if (!hint && !dead && u < 0.75 && u > -0.05) { if (n.len && this.seen.hold < 3) hint = 'Hold it until the end'; else if (this.seen.tap < 6) hint = 'Tap when a note fills its ring'; }
     }
-    if (now > this.until) { this.leanTo = 0; this.duckTo = 0; } this.hint(this.auto ? '' : hint);
-    const b = ((now - this.phase) / this.period % 1 + 1) % 1, beat = Math.pow(1 - b, 2.4); const e = this.energy ? this.energy[Math.max(0, Math.min(this.energy.length - 1, Math.round(now * 0.03)))] || 0 : 0.6;
-    const life = this.state === 'down' ? Math.max(0, 1 - (performance.now() - this.downAt) / 1500) : 1, inn = Math.max(0, Math.min(1, (now + LEAD_IN) / 1100)), end = Math.max(0, Math.min(1, (this.duration - 200 - now) / 900)); w.fade = Math.min(inn, end, 0.15 + 0.85 * life); w.blur = settings.shake ? 1 : 0.25;
-    w.ride(dt, { s, beat: beat * (0.35 + 0.65 * e), energy: e, men, rings, obst, guns: true, now: w.time + dt, lean: this.leanTo, duck: this.duckTo });
+    list.reverse(); this.hint(this.auto ? '' : hint); const press = [false, false, false]; for (const T_ of this.touch.values()) press[T_.lane] = true;
+    const b = ((now - this.phase) / this.period % 1 + 1) % 1, beat = Math.pow(1 - b, 2.4), e = this.energy ? this.energy[Math.max(0, Math.min(this.energy.length - 1, Math.round(now * 0.03)))] || 0 : 0.6, kb = Math.ceil((now - this.phase) / this.period);
+    const inn = Math.max(0, Math.min(1, (now + LEAD_IN) / 1100)), end = Math.max(0, Math.min(1, (this.duration - 200 - now) / 900)); w.fade = Math.min(inn, end); w.blur = settings.shake ? 0.8 : 0;
+    w.ride(dt, { s: this.pos(now), beat: beat * (0.35 + 0.65 * e), energy: e, track: { notes: list, tb: [(this.phase + kb * this.period - now) / A, this.period / A, ((kb % 4) + 4) % 4], roll: (now / A * 2.4) % 1000, press, show: Math.max(0, Math.min(1, (now + LEAD_IN - 500) / 900)), hot: (this.mult - 1) / 3 } });
   }
   // keep it smooth: lower the picture size when frames run late, raise it again slowly when there is room
   govern(ms) {
@@ -748,16 +707,15 @@ async function startGame(g) {
   if (game) game.destroy();
   lastPlayed = g.track; game = g; touchLane.clear(); $('pauseMenu').classList.add('hidden');
   $('back10Btn').classList.toggle('hidden', !g.rec);
-  $('finishBtn').textContent = g.rec ? 'Finish and save my take' : g.take ? 'Stop' : 'End the ride';
+  $('finishBtn').textContent = g.rec ? 'Finish and save my take' : g.take ? 'Stop' : 'End the song';
   await g.start();
 }
 const record = s => startGame(new Recorder(s));
 let picking = false, sheetSong = null;
 
-// input for the ride
-const gl = $('gl'), pt = e => { const r = gl.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-gl.addEventListener('pointerdown', e => { e.preventDefault(); if (game instanceof Ride) game.press(...pt(e), e.pointerId); });
-gl.addEventListener('pointermove', e => { if (!(game instanceof Ride) || !game.touch.has(e.pointerId)) return; const l = e.getCoalescedEvents ? e.getCoalescedEvents() : []; for (const q of l.length ? l : [e]) game.move(...pt(q), e.pointerId); });
+// input for the game
+const gl = $('gl'), pt = e => [e.clientX - gl.getBoundingClientRect().left];
+gl.addEventListener('pointerdown', e => { e.preventDefault(); if (game instanceof Ride) game.press(pt(e)[0], e.pointerId); });
 for (const k of ['pointerup', 'pointercancel']) addEventListener(k, e => { if (game instanceof Ride) game.release(e.pointerId); });
 gl.addEventListener('touchstart', e => e.preventDefault(), { passive: false }); gl.addEventListener('contextmenu', e => e.preventDefault());
 // input for the recording board: each touch picks the lane under it
@@ -766,11 +724,11 @@ function laneAt(clientX) { const g = LLRender.geom(W, H, game.lanes), x = client
 cv.addEventListener('pointerdown', e => { e.preventDefault(); if (!game || game instanceof Ride) return; const l = laneAt(e.clientX); touchLane.set(e.pointerId, l); game.press(l, e.pointerId); });
 const up = e => { if (!game || game instanceof Ride) return; const l = touchLane.get(e.pointerId); if (l == null) return; touchLane.delete(e.pointerId); game.release(e.pointerId, l); };
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
-// keyboard: F J K (or 1 2 3) fire left, middle, right; arrows dodge
-const KEYS = { f: 0, j: 1, k: 2, 1: 0, 2: 1, 3: 2 }, ARROW = { ArrowLeft: 0, ArrowDown: 1, ArrowRight: 2 };
+// keyboard: F J K (or 1 2 3) tap left, middle, right
+const KEYS = { f: 0, j: 1, k: 2, 1: 0, 2: 1, 3: 2 };
 addEventListener('keydown', e => {
   if (!game || e.repeat) return; if (e.key === 'Escape') { game.state === 'paused' ? game.resume() : game.pause(); return; }
-  const l = KEYS[e.key.toLowerCase()]; if (game instanceof Ride) { if (game.state !== 'play') return; if (ARROW[e.key] !== undefined) game.dodge(ARROW[e.key]); else if (l != null) { const T_ = { x: 0, key: 1, hold: null, swiped: true }; game.touch.set('k' + l, T_); game.fire(l, game.t(), T_, l === 1 ? -game.lastSide : l - 1); } } else if (l != null) game.press(l, 'k' + e.key);
+  const l = KEYS[e.key.toLowerCase()]; if (game instanceof Ride) { if (game.state !== 'play') return; if (l != null) game.tap(l, 'k' + l, game.t()); } else if (l != null) game.press(l, 'k' + e.key);
 });
 addEventListener('keyup', e => { if (!game) return; const l = KEYS[e.key.toLowerCase()]; if (l == null) return; game instanceof Ride ? game.release('k' + l) : game.release('k' + e.key, l); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && game && game.state === 'play') game.pause(); });
@@ -782,8 +740,8 @@ function showScreen(id) { SCREENS.forEach(s => $(s).classList.toggle('hidden', s
 let still = null;
 function paint() {
   if (!world || (game && game.state !== 'done')) return; const s = still || { bio: ['alley', 'nave', 'bridge', 'metro'][new Date().getDate() % 4], pal: ['steel', 'sodium', 'violet', 'teal'][new Date().getDate() % 4] };
-  const c = $('gl'), host = $('back'); c.classList.remove('hidden'); host.appendChild(c); world.resize(); world.fade = 1; world.blur = 0; world.lean = world.duck = 0; world.setSections([{ s: -1e9, bio: s.bio, pal: s.pal, e: .8 }]); const X = world.laneX;
-  world.cur = null; for (let i = 0; i < 2; i++) world.ride(0.016, { s: 5 + 12 * 7, beat: .5, now: world.time, guns: false, men: s.men === false ? [] : [{ x: X * .35, y: 0, s: 89 + 5.2, walk: 1.2, aim: 1, air: 0, die: 0, seed: .3, scale: 1.2 }, { x: -X * 1.25, y: 0, s: 89 + 9, walk: 2.2, aim: .9, air: 0, die: 0, seed: .8, scale: 1.2 }, { x: X * 1.9, y: 0, s: 89 + 13, walk: 3, aim: .3, air: 0, die: 0, seed: .5, heavy: 1, scale: 1.3 }] }); world.draw();
+  const c = $('gl'), host = $('back'); c.classList.remove('hidden'); host.appendChild(c); world.resize(); world.fade = 1; world.blur = 0; world.setSections([{ s: -1e9, bio: s.bio, pal: s.pal, e: .8 }]);
+  world.cur = null; for (let i = 0; i < 2; i++) world.ride(0.016, { s: 5 + 12 * 7, beat: .5 }); world.draw();
 }
 const stageHome = () => { $('stage').appendChild($('gl')); };
 
@@ -814,7 +772,7 @@ async function togglePreview(s) {
 }
 const NOTE = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff66" stroke-width="1.4"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>');
 const cover = (img, s) => { img.src = NOTE; img.className = 'nocover'; if (s.cover) coverOf(s).then(u => { if (u) { img.src = u; img.className = ''; } }); };
-const bestOf = (best, s) => { let g = null; for (const d of ['easy', 'normal', 'hard', 'expert']) { const b = best[s.id + '|' + d]; if (b && b.v === 30) g = { d, ...b }; } return g; };
+const bestOf = (best, s) => { let g = null; for (const d of ['easy', 'normal', 'hard', 'expert']) { const b = best[s.id + '|' + d]; if (b && b.v === 31) g = { d, ...b }; } return g; };
 function trackRow(s, best) {
   const li = document.createElement('li'), b = document.createElement('button'); b.className = 'row'; const img = document.createElement('img'); img.alt = ''; img.loading = 'lazy'; cover(img, s);
   const t = document.createElement('span'); t.className = 't'; const n = document.createElement('b'); n.textContent = s.title; const a = document.createElement('i'); a.textContent = s.artist; t.append(n, a); b.append(img, t); const r = document.createElement('span'); r.className = 'r';
@@ -836,7 +794,7 @@ function renderTracks() {
 function openSheet(s) {
   sheetSong = s; cover($('shCover'), s); $('shT').textContent = s.title; $('shA').textContent = s.artist + (s.dur ? ' · ' + fmtT(s.dur) : ''); $('shPrev').classList.toggle('hidden', !!s.demo);
   const best = store.get('best', {}), box = $('shD'); box.textContent = '';
-  for (const d of ['easy', 'normal', 'hard', 'expert']) { const b = document.createElement('button'), r = best[s.id + '|' + d], ok = r && r.v === 30; b.className = 'dif' + (d === diff ? ' on' : ''); const n = document.createElement('b'), i = document.createElement('i'); n.textContent = DIFF[d].label; i.textContent = ok ? r.grade + ' · ' + r.score.toLocaleString() : DIFF[d].sub; b.append(n, i); b.onclick = () => play(s, d); box.append(b); }
+  for (const d of ['easy', 'normal', 'hard', 'expert']) { const b = document.createElement('button'), r = best[s.id + '|' + d], ok = r && r.v === 31; b.className = 'dif' + (d === diff ? ' on' : ''); const n = document.createElement('b'), i = document.createElement('i'); n.textContent = DIFF[d].label; i.textContent = ok ? r.grade + ' · ' + r.score.toLocaleString() : DIFF[d].sub; b.append(n, i); b.onclick = () => play(s, d); box.append(b); }
   $('sheet').classList.remove('hidden');
 }
 const closeSheet = () => { stopPreview(); $('sheet').classList.add('hidden'); };
@@ -852,12 +810,12 @@ function quit() {
 }
 function showResults(gm) {
   const c = gm.counts, judged = c.perfect + c.great + c.good + c.miss || 1, acc = (c.perfect + c.great * 0.75 + c.good * 0.4) / judged;
-  const grade = gm.failed ? 'F' : c.miss === 0 && acc > 0.985 && judged > 8 ? 'S+' : acc >= 0.93 ? 'S' : acc >= 0.84 ? 'A' : acc >= 0.72 ? 'B' : acc >= 0.58 ? 'C' : 'D';
-  $('grade').textContent = gm.failed ? Math.round(gm.pct * 100) + '%' : grade; $('grade').classList.toggle('fail', !!gm.failed); const cut = !gm.failed && gm.pct < 0.9; $('resHead').textContent = gm.failed ? 'You made it' : cut ? DIFF[gm.diff].label + ', ended early' : DIFF[gm.diff].label; $('resTitle').textContent = gm.track.title; $('resArtist').textContent = gm.track.artist;
-  const st = [['Score', gm.score.toLocaleString()], ['On beat', Math.round(100 * c.perfect / judged) + '%'], ['Best streak', gm.maxCombo], ['Missed', c.miss]], box = $('resStats'); box.textContent = '';
+  const grade = c.miss === 0 && acc > 0.985 && judged > 8 ? 'S+' : acc >= 0.93 ? 'S' : acc >= 0.84 ? 'A' : acc >= 0.72 ? 'B' : acc >= 0.58 ? 'C' : 'D';
+  $('grade').textContent = grade; const cut = gm.pct < 0.9; $('resHead').textContent = cut ? DIFF[gm.diff].label + ', ended early' : DIFF[gm.diff].label; $('resTitle').textContent = gm.track.title; $('resArtist').textContent = gm.track.artist;
+  const st = [['Score', gm.score.toLocaleString()], ['Perfect', Math.round(100 * c.perfect / judged) + '%'], ['Best streak', gm.maxCombo], ['Missed', c.miss]], box = $('resStats'); box.textContent = '';
   for (const [k, v] of st) { const d = document.createElement('div'), b = document.createElement('b'), s = document.createElement('span'); b.textContent = v; s.textContent = k; d.append(b, s); box.append(d); }
-  const best = store.get('best', {}), key = gm.track.id + '|' + gm.diff, prev = best[key] && best[key].v === 30 ? best[key] : null; let line = '';
-  if (gm.failed) line = 'Hard and Expert end when your armor is gone. A streak of 20 earns a plate back.'; else if (cut) line = 'Ride to the end to save a score.'; else if (!prev || gm.score > prev.score) { best[key] = { score: gm.score, grade, v: 30 }; store.set('best', best); line = prev ? 'New best. It was ' + prev.score.toLocaleString() + '.' : 'First clear.'; } else line = 'Best: ' + prev.score.toLocaleString() + ' (' + prev.grade + ')';
+  const best = store.get('best', {}), key = gm.track.id + '|' + gm.diff, prev = best[key] && best[key].v === 31 ? best[key] : null; let line = '';
+  if (cut) line = 'Play to the end to save a score.'; else if (!gm.score) line = 'No notes hit.'; else if (!prev || gm.score > prev.score) { best[key] = { score: gm.score, grade, v: 31 }; store.set('best', best); line = prev ? 'New best. It was ' + prev.score.toLocaleString() + '.' : 'First score on this level.'; } else line = 'Best: ' + prev.score.toLocaleString() + ' (' + prev.grade + ')';
   $('resBest').textContent = line; const sec = world && world.cur; if (sec) still = { bio: sec.bio, pal: sec.pal }; game = null; showScreen('results');
 }
 
@@ -889,20 +847,18 @@ $('recBtn').onclick = () => { picking = true; editing = false; showScreen('libra
 
 const showOffset = () => { $('offset').value = settings.offset; $('offsetVal').textContent = (settings.offset > 0 ? '+' : '') + settings.offset + ' ms'; };
 $('offset').oninput = e => { settings.offset = +e.target.value; store.set('offset', settings.offset); showOffset(); };
-const showGun = () => document.querySelectorAll('#gunSeg button').forEach(b => { b.classList.toggle('on', b.dataset.v === settings.gun); b.setAttribute('aria-checked', b.dataset.v === settings.gun); });
-$('gunSeg').onclick = e => { const v = e.target.dataset && e.target.dataset.v; if (!v) return; settings.gun = v; store.set('gun', v); showGun(); };
-for (const k of ['safe', 'shake']) { $(k).checked = settings[k]; $(k).onchange = e => { settings[k] = e.target.checked; store.set(k, settings[k]); }; }
+for (const [k, key] of [['taps', 'hitSounds'], ['shake', 'shake']]) { $(k).checked = settings[k]; $(k).onchange = e => { settings[k] = e.target.checked; store.set(key, settings[k]); }; }
 let settingsBack = 'library';
 function renderStorage() { const mb = songs.reduce((a, s) => a + (s.size || 0), 0) / 1048576; $('storeNote').textContent = `${songs.length} song${songs.length === 1 ? '' : 's'}, ${mb.toFixed(0)} MB on this device. Your music never leaves it.`; }
 $('gearBtn').onclick = () => { settingsBack = 'library'; renderStorage(); showScreen('settings'); };
 $('settingsDone').onclick = () => { showScreen(settingsBack); renderTracks(); };
 $('rebuildBtn').onclick = () => { songs.forEach(s => { s.lv = 0; s.err = false; }); saveSongs(); showScreen('library'); renderTracks(); queueBuild(); };
 $('clearBtn').onclick = async () => { if (!confirm('Remove all songs from the game? Your music files elsewhere are not touched.')) return; for (const s of [...songs]) await removeSong(s.id); renderStorage(); };
-showOffset(); showGun();
+showOffset();
 
 // Pick up new versions by itself: Safari and home-screen apps can hold on to
 // an old page, so compare with version.json and reload onto a fresh URL.
-const VERSION = 30;
+const VERSION = 31;
 async function checkVersion() {
   // also inside Slop Arcade, where the phone often resumes the old page instead of loading it again
   if ((EMBED && window.top !== window) || build.busy || (game && game.state !== 'done')) return;

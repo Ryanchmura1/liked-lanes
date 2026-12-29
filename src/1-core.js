@@ -1,7 +1,7 @@
-/* TapTap: a rhythm shooter on rails, built from your own music files.
+/* TapTap: a three-lane tapping game, built from your own music files.
    Plain script, no build step. Sections:
    1. helpers + storage      2. your songs: tags, import, silent level building
-   3. clock + demo song      4. the ride (shoot, hold, dodge)
+   3. clock + demo song      4. playing (tap and hold)
    5. recording a take       6. screens / UI wiring
    Songs stay on this device (IndexedDB). analysis.js listens to added songs,
    groove.js turns what it hears into beat maps, world.js draws. */
@@ -16,7 +16,7 @@ const store = {
   del(k) { try { localStorage.removeItem('ll_' + k); } catch {} },
 };
 const EMBED = !!window.LL_EMBED;          // running inside Claude
-const settings = { offset: store.get('offset', 0), gun: store.get('gun', 'auto'), safe: store.get('safe', false), shake: store.get('shake', true) };
+const settings = { offset: store.get('offset', 0), taps: store.get('hitSounds', false), shake: store.get('shake', true) };
 // v18: Spotify is gone; clear what it left behind, once
 if (!store.get('v18', false)) {
   for (const k of ['tok', 'clientId', 'clips', 'quick', 'listened', 'files', 'saved', 'genres', 'bpm', 'best', 'lvlv', 'learn', 'micBlocked', 'buildDevice', 'playMode2', 'groupBy', 'verifier']) store.del(k);
@@ -24,10 +24,10 @@ if (!store.get('v18', false)) {
   store.set('v18', true);
 }
 const DIFF = {
-  easy:   { approach: 1650, label: 'Easy',   lanes: 3, sub: 'Can\'t lose' },
-  normal: { approach: 1450, label: 'Normal', lanes: 3, sub: 'Can\'t lose' },
-  hard:   { approach: 1250, label: 'Hard',   lanes: 3, sub: 'Armor matters' },
-  expert: { approach: 1100, label: 'Expert', lanes: 3, sub: 'Armor matters' },
+  easy:   { approach: 1650, label: 'Easy',   lanes: 3, sub: 'Beats only' },
+  normal: { approach: 1400, label: 'Normal', lanes: 3, sub: 'The groove' },
+  hard:   { approach: 1200, label: 'Hard',   lanes: 3, sub: 'Fuller, more doubles' },
+  expert: { approach: 1050, label: 'Expert', lanes: 3, sub: 'Every hit' },
 };
 const theme = () => ({ name: 'Midnight', colors: ['#dfe3ff', '#aab4ff', '#7f8cff', '#c4cbff'], ink: '#b8c0ff' });   // the recording screen
 const WIN = { perfect: 55, great: 105, good: 165 };   // ms either side
@@ -140,7 +140,7 @@ async function hostedFor(s) {
 // matches one uses it, also when it was added long ago; every other song gets
 // its map from the same rules, fed by what the phone heard in the file.
 let charts = [];
-const chartsReady = fetch('charts-30.json').then(r => r.ok ? r.json() : null)
+const chartsReady = fetch('charts-31.json').then(r => r.ok ? r.json() : null)
   .then(j => { if (j && j.format === 2) charts = j.songs; }).catch(() => {});
 const chartFor = s => s.demo ? null : charts.find(c => c.id === s.id) || charts.find(c => c.size === s.size) ||
   charts.find(c => norm(c.title) === norm(s.title) && norm(c.artist) === norm(s.artist) && Math.abs(c.dur - s.dur) < 1500) || null;

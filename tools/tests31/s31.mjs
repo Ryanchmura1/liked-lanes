@@ -1,0 +1,3 @@
+import {open,add,ride} from './play.mjs'; const [,,port,sz,id,d,...ts]=process.argv; const [w,h]=sz.split('x').map(Number);
+const {p,close,errs}=await open(+port,{w,h}); await p.goto(`http://127.0.0.1:${port}/taptap-hero/`); await p.waitForFunction('__ll.world'); await p.addStyleTag({content:'#slop-tab,#slop-menu{display:none!important}'}); await add(p,[+id]); await ride(p,0,d); let t=-2600;
+for(const x of ts){ await p.evaluate(m=>{step(m-16.7*1,0);step(17,1)},+x-t); t=+x; await p.screenshot({path:`/root/w/shots/s${port}_${x}.png`}); } console.log(port,await p.evaluate(()=>[__ll.game.counts,__ll.game.t()]),errs.length); await close();

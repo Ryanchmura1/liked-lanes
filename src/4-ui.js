@@ -4,16 +4,15 @@ async function startGame(g) {
   if (game) game.destroy();
   lastPlayed = g.track; game = g; touchLane.clear(); $('pauseMenu').classList.add('hidden');
   $('back10Btn').classList.toggle('hidden', !g.rec);
-  $('finishBtn').textContent = g.rec ? 'Finish and save my take' : g.take ? 'Stop' : 'End the ride';
+  $('finishBtn').textContent = g.rec ? 'Finish and save my take' : g.take ? 'Stop' : 'End the song';
   await g.start();
 }
 const record = s => startGame(new Recorder(s));
 let picking = false, sheetSong = null;
 
-// input for the ride
-const gl = $('gl'), pt = e => { const r = gl.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-gl.addEventListener('pointerdown', e => { e.preventDefault(); if (game instanceof Ride) game.press(...pt(e), e.pointerId); });
-gl.addEventListener('pointermove', e => { if (!(game instanceof Ride) || !game.touch.has(e.pointerId)) return; const l = e.getCoalescedEvents ? e.getCoalescedEvents() : []; for (const q of l.length ? l : [e]) game.move(...pt(q), e.pointerId); });
+// input for the game
+const gl = $('gl'), pt = e => [e.clientX - gl.getBoundingClientRect().left];
+gl.addEventListener('pointerdown', e => { e.preventDefault(); if (game instanceof Ride) game.press(pt(e)[0], e.pointerId); });
 for (const k of ['pointerup', 'pointercancel']) addEventListener(k, e => { if (game instanceof Ride) game.release(e.pointerId); });
 gl.addEventListener('touchstart', e => e.preventDefault(), { passive: false }); gl.addEventListener('contextmenu', e => e.preventDefault());
 // input for the recording board: each touch picks the lane under it
@@ -22,11 +21,11 @@ function laneAt(clientX) { const g = LLRender.geom(W, H, game.lanes), x = client
 cv.addEventListener('pointerdown', e => { e.preventDefault(); if (!game || game instanceof Ride) return; const l = laneAt(e.clientX); touchLane.set(e.pointerId, l); game.press(l, e.pointerId); });
 const up = e => { if (!game || game instanceof Ride) return; const l = touchLane.get(e.pointerId); if (l == null) return; touchLane.delete(e.pointerId); game.release(e.pointerId, l); };
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
-// keyboard: F J K (or 1 2 3) fire left, middle, right; arrows dodge
-const KEYS = { f: 0, j: 1, k: 2, 1: 0, 2: 1, 3: 2 }, ARROW = { ArrowLeft: 0, ArrowDown: 1, ArrowRight: 2 };
+// keyboard: F J K (or 1 2 3) tap left, middle, right
+const KEYS = { f: 0, j: 1, k: 2, 1: 0, 2: 1, 3: 2 };
 addEventListener('keydown', e => {
   if (!game || e.repeat) return; if (e.key === 'Escape') { game.state === 'paused' ? game.resume() : game.pause(); return; }
-  const l = KEYS[e.key.toLowerCase()]; if (game instanceof Ride) { if (game.state !== 'play') return; if (ARROW[e.key] !== undefined) game.dodge(ARROW[e.key]); else if (l != null) { const T_ = { x: 0, key: 1, hold: null, swiped: true }; game.touch.set('k' + l, T_); game.fire(l, game.t(), T_, l === 1 ? -game.lastSide : l - 1); } } else if (l != null) game.press(l, 'k' + e.key);
+  const l = KEYS[e.key.toLowerCase()]; if (game instanceof Ride) { if (game.state !== 'play') return; if (l != null) game.tap(l, 'k' + l, game.t()); } else if (l != null) game.press(l, 'k' + e.key);
 });
 addEventListener('keyup', e => { if (!game) return; const l = KEYS[e.key.toLowerCase()]; if (l == null) return; game instanceof Ride ? game.release('k' + l) : game.release('k' + e.key, l); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && game && game.state === 'play') game.pause(); });
@@ -38,8 +37,8 @@ function showScreen(id) { SCREENS.forEach(s => $(s).classList.toggle('hidden', s
 let still = null;
 function paint() {
   if (!world || (game && game.state !== 'done')) return; const s = still || { bio: ['alley', 'nave', 'bridge', 'metro'][new Date().getDate() % 4], pal: ['steel', 'sodium', 'violet', 'teal'][new Date().getDate() % 4] };
-  const c = $('gl'), host = $('back'); c.classList.remove('hidden'); host.appendChild(c); world.resize(); world.fade = 1; world.blur = 0; world.lean = world.duck = 0; world.setSections([{ s: -1e9, bio: s.bio, pal: s.pal, e: .8 }]); const X = world.laneX;
-  world.cur = null; for (let i = 0; i < 2; i++) world.ride(0.016, { s: 5 + 12 * 7, beat: .5, now: world.time, guns: false, men: s.men === false ? [] : [{ x: X * .35, y: 0, s: 89 + 5.2, walk: 1.2, aim: 1, air: 0, die: 0, seed: .3, scale: 1.2 }, { x: -X * 1.25, y: 0, s: 89 + 9, walk: 2.2, aim: .9, air: 0, die: 0, seed: .8, scale: 1.2 }, { x: X * 1.9, y: 0, s: 89 + 13, walk: 3, aim: .3, air: 0, die: 0, seed: .5, heavy: 1, scale: 1.3 }] }); world.draw();
+  const c = $('gl'), host = $('back'); c.classList.remove('hidden'); host.appendChild(c); world.resize(); world.fade = 1; world.blur = 0; world.setSections([{ s: -1e9, bio: s.bio, pal: s.pal, e: .8 }]);
+  world.cur = null; for (let i = 0; i < 2; i++) world.ride(0.016, { s: 5 + 12 * 7, beat: .5 }); world.draw();
 }
 const stageHome = () => { $('stage').appendChild($('gl')); };
 
@@ -70,7 +69,7 @@ async function togglePreview(s) {
 }
 const NOTE = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff66" stroke-width="1.4"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>');
 const cover = (img, s) => { img.src = NOTE; img.className = 'nocover'; if (s.cover) coverOf(s).then(u => { if (u) { img.src = u; img.className = ''; } }); };
-const bestOf = (best, s) => { let g = null; for (const d of ['easy', 'normal', 'hard', 'expert']) { const b = best[s.id + '|' + d]; if (b && b.v === 30) g = { d, ...b }; } return g; };
+const bestOf = (best, s) => { let g = null; for (const d of ['easy', 'normal', 'hard', 'expert']) { const b = best[s.id + '|' + d]; if (b && b.v === 31) g = { d, ...b }; } return g; };
 function trackRow(s, best) {
   const li = document.createElement('li'), b = document.createElement('button'); b.className = 'row'; const img = document.createElement('img'); img.alt = ''; img.loading = 'lazy'; cover(img, s);
   const t = document.createElement('span'); t.className = 't'; const n = document.createElement('b'); n.textContent = s.title; const a = document.createElement('i'); a.textContent = s.artist; t.append(n, a); b.append(img, t); const r = document.createElement('span'); r.className = 'r';
@@ -92,7 +91,7 @@ function renderTracks() {
 function openSheet(s) {
   sheetSong = s; cover($('shCover'), s); $('shT').textContent = s.title; $('shA').textContent = s.artist + (s.dur ? ' · ' + fmtT(s.dur) : ''); $('shPrev').classList.toggle('hidden', !!s.demo);
   const best = store.get('best', {}), box = $('shD'); box.textContent = '';
-  for (const d of ['easy', 'normal', 'hard', 'expert']) { const b = document.createElement('button'), r = best[s.id + '|' + d], ok = r && r.v === 30; b.className = 'dif' + (d === diff ? ' on' : ''); const n = document.createElement('b'), i = document.createElement('i'); n.textContent = DIFF[d].label; i.textContent = ok ? r.grade + ' · ' + r.score.toLocaleString() : DIFF[d].sub; b.append(n, i); b.onclick = () => play(s, d); box.append(b); }
+  for (const d of ['easy', 'normal', 'hard', 'expert']) { const b = document.createElement('button'), r = best[s.id + '|' + d], ok = r && r.v === 31; b.className = 'dif' + (d === diff ? ' on' : ''); const n = document.createElement('b'), i = document.createElement('i'); n.textContent = DIFF[d].label; i.textContent = ok ? r.grade + ' · ' + r.score.toLocaleString() : DIFF[d].sub; b.append(n, i); b.onclick = () => play(s, d); box.append(b); }
   $('sheet').classList.remove('hidden');
 }
 const closeSheet = () => { stopPreview(); $('sheet').classList.add('hidden'); };
@@ -108,12 +107,12 @@ function quit() {
 }
 function showResults(gm) {
   const c = gm.counts, judged = c.perfect + c.great + c.good + c.miss || 1, acc = (c.perfect + c.great * 0.75 + c.good * 0.4) / judged;
-  const grade = gm.failed ? 'F' : c.miss === 0 && acc > 0.985 && judged > 8 ? 'S+' : acc >= 0.93 ? 'S' : acc >= 0.84 ? 'A' : acc >= 0.72 ? 'B' : acc >= 0.58 ? 'C' : 'D';
-  $('grade').textContent = gm.failed ? Math.round(gm.pct * 100) + '%' : grade; $('grade').classList.toggle('fail', !!gm.failed); const cut = !gm.failed && gm.pct < 0.9; $('resHead').textContent = gm.failed ? 'You made it' : cut ? DIFF[gm.diff].label + ', ended early' : DIFF[gm.diff].label; $('resTitle').textContent = gm.track.title; $('resArtist').textContent = gm.track.artist;
-  const st = [['Score', gm.score.toLocaleString()], ['On beat', Math.round(100 * c.perfect / judged) + '%'], ['Best streak', gm.maxCombo], ['Missed', c.miss]], box = $('resStats'); box.textContent = '';
+  const grade = c.miss === 0 && acc > 0.985 && judged > 8 ? 'S+' : acc >= 0.93 ? 'S' : acc >= 0.84 ? 'A' : acc >= 0.72 ? 'B' : acc >= 0.58 ? 'C' : 'D';
+  $('grade').textContent = grade; const cut = gm.pct < 0.9; $('resHead').textContent = cut ? DIFF[gm.diff].label + ', ended early' : DIFF[gm.diff].label; $('resTitle').textContent = gm.track.title; $('resArtist').textContent = gm.track.artist;
+  const st = [['Score', gm.score.toLocaleString()], ['Perfect', Math.round(100 * c.perfect / judged) + '%'], ['Best streak', gm.maxCombo], ['Missed', c.miss]], box = $('resStats'); box.textContent = '';
   for (const [k, v] of st) { const d = document.createElement('div'), b = document.createElement('b'), s = document.createElement('span'); b.textContent = v; s.textContent = k; d.append(b, s); box.append(d); }
-  const best = store.get('best', {}), key = gm.track.id + '|' + gm.diff, prev = best[key] && best[key].v === 30 ? best[key] : null; let line = '';
-  if (gm.failed) line = 'Hard and Expert end when your armor is gone. A streak of 20 earns a plate back.'; else if (cut) line = 'Ride to the end to save a score.'; else if (!prev || gm.score > prev.score) { best[key] = { score: gm.score, grade, v: 30 }; store.set('best', best); line = prev ? 'New best. It was ' + prev.score.toLocaleString() + '.' : 'First clear.'; } else line = 'Best: ' + prev.score.toLocaleString() + ' (' + prev.grade + ')';
+  const best = store.get('best', {}), key = gm.track.id + '|' + gm.diff, prev = best[key] && best[key].v === 31 ? best[key] : null; let line = '';
+  if (cut) line = 'Play to the end to save a score.'; else if (!gm.score) line = 'No notes hit.'; else if (!prev || gm.score > prev.score) { best[key] = { score: gm.score, grade, v: 31 }; store.set('best', best); line = prev ? 'New best. It was ' + prev.score.toLocaleString() + '.' : 'First score on this level.'; } else line = 'Best: ' + prev.score.toLocaleString() + ' (' + prev.grade + ')';
   $('resBest').textContent = line; const sec = world && world.cur; if (sec) still = { bio: sec.bio, pal: sec.pal }; game = null; showScreen('results');
 }
 
@@ -145,20 +144,18 @@ $('recBtn').onclick = () => { picking = true; editing = false; showScreen('libra
 
 const showOffset = () => { $('offset').value = settings.offset; $('offsetVal').textContent = (settings.offset > 0 ? '+' : '') + settings.offset + ' ms'; };
 $('offset').oninput = e => { settings.offset = +e.target.value; store.set('offset', settings.offset); showOffset(); };
-const showGun = () => document.querySelectorAll('#gunSeg button').forEach(b => { b.classList.toggle('on', b.dataset.v === settings.gun); b.setAttribute('aria-checked', b.dataset.v === settings.gun); });
-$('gunSeg').onclick = e => { const v = e.target.dataset && e.target.dataset.v; if (!v) return; settings.gun = v; store.set('gun', v); showGun(); };
-for (const k of ['safe', 'shake']) { $(k).checked = settings[k]; $(k).onchange = e => { settings[k] = e.target.checked; store.set(k, settings[k]); }; }
+for (const [k, key] of [['taps', 'hitSounds'], ['shake', 'shake']]) { $(k).checked = settings[k]; $(k).onchange = e => { settings[k] = e.target.checked; store.set(key, settings[k]); }; }
 let settingsBack = 'library';
 function renderStorage() { const mb = songs.reduce((a, s) => a + (s.size || 0), 0) / 1048576; $('storeNote').textContent = `${songs.length} song${songs.length === 1 ? '' : 's'}, ${mb.toFixed(0)} MB on this device. Your music never leaves it.`; }
 $('gearBtn').onclick = () => { settingsBack = 'library'; renderStorage(); showScreen('settings'); };
 $('settingsDone').onclick = () => { showScreen(settingsBack); renderTracks(); };
 $('rebuildBtn').onclick = () => { songs.forEach(s => { s.lv = 0; s.err = false; }); saveSongs(); showScreen('library'); renderTracks(); queueBuild(); };
 $('clearBtn').onclick = async () => { if (!confirm('Remove all songs from the game? Your music files elsewhere are not touched.')) return; for (const s of [...songs]) await removeSong(s.id); renderStorage(); };
-showOffset(); showGun();
+showOffset();
 
 // Pick up new versions by itself: Safari and home-screen apps can hold on to
 // an old page, so compare with version.json and reload onto a fresh URL.
-const VERSION = 30;
+const VERSION = 31;
 async function checkVersion() {
   // also inside Slop Arcade, where the phone often resumes the old page instead of loading it again
   if ((EMBED && window.top !== window) || build.busy || (game && game.state !== 'done')) return;

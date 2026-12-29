@@ -7,16 +7,16 @@
    part returns. Used by the game for added songs and by node for charts.
    Input  f: { n, per, dur, t[n+1], X[n][kick,snare,hat,voc,oth,bass], E[n][drums,bass,other,vocals,all], pitch[n], sus[n], lock, ons? }
    Output { easy|normal|hard|expert: [[ms, lane, holdMs, kind]], parts: [[ms, part, energy]] }
-   kind 0 = target, 1 = dodge (lane then says where the wall is: 0 left, 1 overhead, 2 right) */
+   kind is always 0 (v30 had walls to dodge as kind 1) */
 (function (root) {
 'use strict';
 const WT = [0.64, 0.36, 0.15, 0.35, 0.71, 0.15];
-//             targets/second at full energy, smallest gap in 16ths, odd 16ths allowed per bar, doubles, bars between dodges
+//             targets/second at full energy, smallest gap in 16ths, odd 16ths allowed per bar, doubles
 const DIFF = {
-  easy:   { rate: 1.05, gap: 4, odd: 0, dbl: 0,    dodge: 16 },
-  normal: { rate: 1.65, gap: 2, odd: 0, dbl: 0.07, dodge: 8 },
-  hard:   { rate: 2.35, gap: 2, odd: 1, dbl: 0.15, dodge: 8 },
-  expert: { rate: 3.15, gap: 1, odd: 4, dbl: 0.22, dodge: 4 },
+  easy:   { rate: 1.05, gap: 4, odd: 0, dbl: 0 },
+  normal: { rate: 1.65, gap: 2, odd: 0, dbl: 0.07 },
+  hard:   { rate: 2.35, gap: 2, odd: 1, dbl: 0.15 },
+  expert: { rate: 3.15, gap: 1, odd: 4, dbl: 0.22 },
 };
 const pct = (a, p) => { const s = Float64Array.from(a).sort(); return s.length ? s[Math.min(s.length - 1, Math.floor(p * (s.length - 1)))] : 0; };
 const mean = a => { let s = 0; for (const v of a) s += v; return a.length ? s / a.length : 0; };
@@ -129,27 +129,15 @@ function build(f) {
       let hit = 0; for (let j = 0; j < 6; j++) hit = Math.max(hit, g.Y[k][j] * (j === 2 ? 0.6 : 1)); if (hit < 0.16 && k % 16) continue;
       ev.push({ k, l: F.L[i], d: F.dbl.has(k % 32) });
     }
-    // dodges sit on the first beat of a new part and on a steady cycle, with room around them
-    const dodges = [], every = D.dodge * 16; let nd = 0;
-    for (let k = 64; k < g.N - 32; k += 16) {
-      const u = k >> 6, fresh = k % 64 === 0 && g.parts[u] !== g.parts[u - 1];
-      if (!(fresh || k % every === every - 64 % every || k % every === 0) || g.cl[g.parts[u]].energy < 0.45 || g.E[k][4] < 0.1) continue;
-      if (dodges.length && k - dodges[dodges.length - 1].k < Math.min(64, every)) continue;
-      dodges.push({ k, dir: [0, 2, 1, 2, 0, 1][nd++ % 6] });
-      if (d === 'expert' && nd % 2 === 0) dodges.push({ k: k + 8, dir: [2, 0, 0, 0, 2, 2][(nd - 1) % 6] });
-    }
-    const roomA = d === 'easy' ? 4 : 3, roomB = d === 'easy' ? 4 : d === 'normal' ? 3 : 2;
-    ev = ev.filter(e => !dodges.some(q => e.k > q.k - roomA - 0.5 && e.k < q.k + roomB + 0.5));
     // holds: a sustained sound with nothing else to do until the next target
     let holds = 0; const notes = [];
     ev.forEach((e, i) => {
-      const nk = Math.min(i + 1 < ev.length ? ev[i + 1].k : g.N, ...dodges.filter(q => q.k > e.k).map(q => q.k)), room = nk - e.k, t = g.T(e.k);
+      const nk = i + 1 < ev.length ? ev[i + 1].k : g.N, room = nk - e.k, t = g.T(e.k);
       let len = 0; const calm = g.E[e.k][0] < 0.12;
       if (!e.d && room >= 4 && g.sus[e.k] >= (calm ? 2.5 : 3.5) && holds < 0.12 * (i + 8)) { const q = Math.min(room - 2, Math.round(Math.max(3, g.sus[e.k])), 12); if (q >= 2) { len = Math.round(g.T(e.k + q) - t); if (len < 380) len = 0; } }
       if (len) holds++;
       if (e.d) notes.push([Math.round(t), 0, 0, 0], [Math.round(t), 2, 0, 0]); else notes.push([Math.round(t), e.l, len, 0]);
     });
-    for (const q of dodges) notes.push([Math.round(g.T(q.k)), q.dir, 0, 1]);
     out[d] = notes.filter(n => n[0] > 1900 && n[0] < f.dur - 1300).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   }
   return out;

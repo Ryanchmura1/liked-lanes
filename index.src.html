@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>TapTap My Music</title>
-<meta name="description" content="A rhythm shooter on rails, built from your own music files.">
+<meta name="description" content="A three-lane tapping game built from your own music files.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -13,7 +13,7 @@
 <link rel="icon" href="icon-192.png">
 <!--HEAD-->
 <link rel="preload" href="art/f/anton.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style-30.css">
+<link rel="stylesheet" href="style-31.css">
 </head>
 <body>
 <div id="back" aria-hidden="true"></div>
@@ -33,8 +33,8 @@
     <p id="libStatus" class="status"></p>
     <div class="prepbar hidden" id="prepBar"><i></i></div>
     <div id="empty" class="hidden">
-      <h2>Ride through your own songs</h2>
-      <p>Pick music files. Each one becomes a level: targets land on the beat, walls come at the big moments. It all happens on this device and your music never leaves it.</p>
+      <h2>Tap along to your own songs</h2>
+      <p>Pick music files. Each one becomes a level: the notes follow its beat, and the place around you changes with each part. It all happens on this device and your music never leaves it.</p>
       <button id="addBtn2" class="go">Add songs</button>
       <button id="folderBtn" class="line">Add a whole folder</button>
       <button id="demoBtn" class="line">Try the demo song</button>
@@ -58,12 +58,12 @@
   </div>
 </div>
 
-<!-- the ride -->
+<!-- playing -->
 <section id="game" class="screen hidden">
   <div id="stage"><canvas id="gl"></canvas><canvas id="cv" class="hidden"></canvas></div>
   <div id="progress"><i></i></div>
   <div class="hud"><div id="score">0</div><button id="pauseBtn" class="icon" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg></button></div>
-  <div id="hudR" class="off"><span id="mult">×1</span><span id="combo"></span><span id="armor" aria-label="Armor"><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
+  <div id="hudR" class="off"><span id="mult">×1</span><span id="combo"></span></div>
   <div id="call" aria-live="off"></div>
   <div id="hint"></div>
   <div id="intro" class="hidden"><b id="introT"></b><span id="introA"></span><i id="introD"></i></div>
@@ -74,7 +74,7 @@
       <button id="resumeBtn" class="go">Resume</button>
       <button id="back10Btn" class="line hidden">Redo the last 10 seconds</button>
       <button id="restartBtn" class="line">Restart</button>
-      <button id="finishBtn" class="line">End the ride</button>
+      <button id="finishBtn" class="line">End the song</button>
       <button id="quitBtn" class="line">Back to songs</button>
     </div>
   </div>
@@ -83,9 +83,8 @@
 <section id="settings" class="screen hidden">
   <div class="col">
     <header class="top"><h1>Settings</h1><button id="settingsDone" class="add">Done</button></header>
-    <div class="block"><h3>Timing <b id="offsetVal">0 ms</b></h3><input id="offset" type="range" min="-250" max="250" step="5" aria-label="Timing"><p class="fine">If you keep hearing the beat after the ring closes, raise it. If you hear it before, lower it. Bluetooth headphones often need about +150.</p></div>
-    <div class="block"><h3 id="gunL">Gun sounds</h3><div class="seg" id="gunSeg" role="radiogroup" aria-labelledby="gunL"><button data-v="auto" role="radio">Auto</button><button data-v="on" role="radio">On</button><button data-v="off" role="radio">Off</button></div><p class="fine">Auto turns them off on Bluetooth, where they would land late.</p></div>
-    <div class="block"><label class="tick"><input id="safe" type="checkbox"><span>Can't lose on Hard and Expert</span></label><label class="tick"><input id="shake" type="checkbox"><span>Screen shake and motion blur</span></label></div>
+    <div class="block"><h3>Timing <b id="offsetVal">0 ms</b></h3><input id="offset" type="range" min="-250" max="250" step="5" aria-label="Timing"><p class="fine">If you keep hearing the beat after a note reaches its ring, raise it. If you hear it before, lower it. Bluetooth headphones often need about +150.</p></div>
+    <div class="block"><label class="tick"><input id="taps" type="checkbox"><span>Tap sounds</span></label><label class="tick"><input id="shake" type="checkbox"><span>Motion blur</span></label></div>
     <div class="block"><h3>Your songs</h3><p class="fine" id="storeNote"></p><button id="rebuildBtn" class="line">Listen to every song again</button><button id="recBtn" class="line">Record a take</button><button id="clearBtn" class="line bad">Remove all songs</button></div>
   </div>
 </section>
@@ -117,10 +116,10 @@
 <script>window.LL_EMBED = true;</script>
 <script src="/lib/three.min.js"></script>
 <script src="analysis-30.js"></script>
-<script src="groove-30.js"></script>
+<script src="groove-31.js"></script>
 <script src="render.js"></script>
-<script src="world-30.js"></script>
-<script src="app-30.js"></script>
+<script src="world-31.js"></script>
+<script src="app-31.js"></script>
 <!--TAIL-->
 </body>
 </html>
