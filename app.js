@@ -26,7 +26,7 @@ if (!store.get('v18', false)) {
 const DIFF = {
   easy:   { approach: 1650, label: 'Easy',   lanes: 3, sub: 'Beats only' },
   normal: { approach: 1400, label: 'Normal', lanes: 3, sub: 'The groove' },
-  hard:   { approach: 1200, label: 'Hard',   lanes: 3, sub: 'Fuller, more doubles' },
+  hard:   { approach: 1200, label: 'Hard',   lanes: 3, sub: 'Longer runs' },
   expert: { approach: 1050, label: 'Expert', lanes: 3, sub: 'Every hit' },
 };
 const theme = () => ({ name: 'Midnight', colors: ['#dfe3ff', '#aab4ff', '#7f8cff', '#c4cbff'], ink: '#b8c0ff' });   // the recording screen
@@ -140,7 +140,7 @@ async function hostedFor(s) {
 // matches one uses it, also when it was added long ago; every other song gets
 // its map from the same rules, fed by what the phone heard in the file.
 let charts = [];
-const chartsReady = fetch('charts-31.json').then(r => r.ok ? r.json() : null)
+const chartsReady = fetch('charts-32.json').then(r => r.ok ? r.json() : null)
   .then(j => { if (j && j.format === 2) charts = j.songs; }).catch(() => {});
 const chartFor = s => s.demo ? null : charts.find(c => c.id === s.id) || charts.find(c => c.size === s.size) ||
   charts.find(c => norm(c.title) === norm(s.title) && norm(c.artist) === norm(s.artist) && Math.abs(c.dur - s.dur) < 1500) || null;
@@ -325,7 +325,7 @@ let world = null, worldP = null;
 // the 3D world is made once and kept
 function getWorld() {
   return worldP || (worldP = (async () => {
-    try { const w = new TTWorld($('gl')); const g = store.get('gov30', null); if (g && g.s) w.scale = g.s; w.noRefl = !!(g && g.nr); await w.load(''); world = w; paint(); return w; }
+    try { const w = new TTWorld($('gl')); w.onback = () => { if (!game) paint(); }; await w.load(''); world = w; paint(); return w; }
     catch (e) { console.warn('3D', e); worldP = null; return null; }
   })());
 }
@@ -343,24 +343,16 @@ const snd = {
   play(b, vol, pan) { if (!actx || !settings.taps) return; try { const s = actx.createBufferSource(), g = actx.createGain(); s.buffer = b; g.gain.value = vol; s.connect(g); if (actx.createStereoPanner) { const p = actx.createStereoPanner(); p.pan.value = pan; g.connect(p).connect(actx.destination); } else g.connect(actx.destination); s.start(); } catch {} },
 };
 
-// the world's colours come from the album cover
-async function songPalette(s) {
-  const names = Object.keys(TTWorld.HUE), fall = names[hashStr(s.id || s.title) % names.length];
-  try {
-    const u = await coverOf(s); if (!u) return fall; const im = new Image(); im.src = u; await im.decode(); const c = document.createElement('canvas'); c.width = c.height = 24; const x = c.getContext('2d'); x.drawImage(im, 0, 0, 24, 24); const d = x.getImageData(0, 0, 24, 24).data, bins = new Float32Array(36); let tot = 0;
-    for (let i = 0; i < d.length; i += 4) { const r = d[i], g = d[i + 1], b = d[i + 2], M = Math.max(r, g, b), m = Math.min(r, g, b), k = M - m; if (k < 22 || M < 36) continue; let h = M === r ? ((g - b) / k + 6) % 6 : M === g ? (b - r) / k + 2 : (r - g) / k + 4; const w = k / 255 * (0.4 + M / 425); bins[Math.floor(h * 6) % 36] += w; tot += w; }
-    if (tot < 14) return 'bone'; let bi = 0, bv = 0; for (let i = 0; i < 36; i++) { const v = bins[i] + 0.6 * (bins[(i + 1) % 36] + bins[(i + 35) % 36]); if (v > bv) { bv = v; bi = i; } }
-    const hue = bi * 10 + 5; let best = fall, bd = 1e9; for (const [n, h] of Object.entries(TTWorld.HUE)) { const q = Math.abs(((hue - h) % 360 + 540) % 360 - 180); if (q < bd) { bd = q; best = n; } } return best;
-  } catch { return fall; }
-}
-// one place per part of the song; quiet parts get open or tall places, and the same part always looks the same
-function plan(parts, palette, seed, toS) {
-  const loud = ['alley', 'works', 'metro'], calm = ['bridge', 'nave'], tl = seed % 3, tc = (seed >>> 3) % 2, seen = new Map(); let nl = 0, nc = 0;
-  const pals = [palette, ...TTWorld.NEXT[palette]], out = [];
+// every song has its own place: picked by hand for the known ones, by the song's own number for the rest
+const placeOf = s => { const c = !s.demo && chartFor(s), E = TTWorld.ENV; return [(c && c.env) || E[hashStr((s.title || '') + '|' + (s.artist || '')) % E.length], hashStr((s.title || '') + (s.artist || '') + 'x')]; };
+// one room per part of the song; quiet parts are open or tall, and the same part always looks the same
+function plan(parts, seed, toS) {
+  const K = TTWorld.KINDS, loud = [K.indexOf('hall'), K.indexOf('pit')], calm = [K.indexOf('court'), K.indexOf('grand')], tl = seed % 2, tc = (seed >>> 3) % 2, seen = new Map(); let nl = 0, nc = 0;
+  const out = [];
   parts.forEach(([t, id, e], i) => {
-    if (!seen.has(id)) { const n = seen.size, mix = e < 0.62 || (e > 0.95 && n % 3 === 2); const bio = mix ? calm[(tc + nc++) % 2] : loud[(tl + nl++) % 3]; seen.set(id, { bio, pal: pals[n % 3] }); }
-    const q = seen.get(id), p = out[out.length - 1]; let bio = q.bio; if (p && p.bio === bio && p.pal === q.pal) { p.e = Math.max(p.e, e); return; }
-    const s = i ? Math.round(toS(t) / TTWorld.L) * TTWorld.L : -1e9; if (p && s - p.s < TTWorld.L * 2.5 && i > 1) return; out.push({ s, bio, pal: q.pal, e });
+    if (!seen.has(id)) { const n = seen.size, mix = e < 0.62 || (e > 0.95 && n % 3 === 2); seen.set(id, mix ? calm[(tc + nc++) % 2] : loud[(tl + nl++) % 2]); }
+    const k = seen.get(id), p = out[out.length - 1]; if (p && p.k === k) { p.e = Math.max(p.e, e); return; }
+    const s = i ? Math.round(toS(t) / TTWorld.L) * TTWorld.L : -1e9; if (p && s - p.s < TTWorld.L * 2.5 && i > 1) return; out.push({ s, k, e });
   });
   return out;
 }
@@ -370,7 +362,7 @@ class Ride {
   constructor(track, diff, auto) {
     this.track = track; this.diff = diff; this.cfg = DIFF[diff]; this.auto = !!auto; this.shift = 0; this.state = 'loading';
     this.notes = []; this.first = 0; this.score = 0; this.combo = 0; this.maxCombo = 0; this.mult = 1; this.lanes = 3;
-    this.counts = { perfect: 0, great: 0, good: 0, miss: 0 }; this.touch = new Map(); this.dt = []; this.seen = store.get('seen31', { tap: 0, hold: 0 });
+    this.counts = { perfect: 0, great: 0, good: 0, miss: 0 }; this.touch = new Map(); this.sm = null; this.list = Array.from({ length: 40 }, () => ({})); this.tr = { n: 0, notes: this.list, tb0: 0, tb1: 0, tb2: 0, roll: 0, press: [false, false, false], show: 0 }; this.S = { s: 0, beat: 0, energy: 0, track: this.tr }; this.seen = store.get('seen31', { tap: 0, hold: 0 });
   }
   async start() {
     showScreen('game'); stage(true); $('hudR').classList.add('off'); this.paintHud(true);
@@ -394,14 +386,22 @@ class Ride {
     this.duration = buffer.duration * 1000; this.energy = an.energy || null; this.period = 60000 / per >= 152 ? per * 2 : per; this.phase = ph + this.shift;
     // twelve metres go by every bar, so arches and lamps pass in time
     const p0 = parts.length > 1 ? parts[1][0] : ph; this.v = TTWorld.L / (4 * this.period); this.t0 = p0 + this.shift; this.pos = t => (t - this.t0) * this.v;
-    w.setSections(plan(parts, await songPalette(this.track), hashStr(this.track.id || 'demo'), t => this.pos(t + this.shift)));
+    const [env, seed] = placeOf(this.track); w.build(env, seed); w.setSections(plan(parts, seed, t => this.pos(t + this.shift))); faceOf(this.track);
     this.notes = lv.filter(n => !n[3]).map(([time, lane, len]) => ({ time: time + this.shift, lane, len: len || 0, state: 0 }));
     this.notes.forEach((n, i) => { const m = this.notes[i + 1]; if (m && m.time === n.time && m.lane !== n.lane) n.pair = true; });
-    this.total = this.notes.length; w.fade = 0; w.hurt = 0; w.fx.length = 0; w.press = [0, 0, 0]; w.fl = [0, 0, 0]; this.lastPerf = performance.now();
+    this.total = this.notes.length; w.fade = 0; w.hurt = 0; w.press = [0, 0, 0]; w.fl = [0, 0, 0]; this.lastPerf = performance.now();
     this.clock = new ClipClock(buffer); await this.clock.start(); this.state = 'play'; $('loading').classList.add('hidden'); $('hudR').classList.remove('off');
     const it = $('intro'); it.classList.remove('hidden', 'play'); void it.offsetWidth; it.classList.add('play'); this.raf = requestAnimationFrame(this.frame);
   }
-  t() { return this.clock ? this.clock.now() - settings.offset : -LEAD_IN; }
+  /* The song clock on a phone moves in small uneven steps, and notes placed by it
+     shiver. So time runs on the screen's own even clock and is pulled gently
+     toward the song; only a real jump (a pause, a hiccup) makes it leap. */
+  t(ts) {
+    if (!this.clock) return -LEAD_IN; const p = performance.now(), a = this.clock.now(); let q = this.sm;
+    if (!q) q = this.sm = { p, v: a, off: 0 };
+    if (ts !== undefined) { const at = Math.min(p, Math.max(p - 60, ts)), v = q.v + (at - q.p), err = a - (p - at) - v; if (Math.abs(err) > 90) { q.v = a - (p - at); } else q.v = v + err * (Math.abs(err) > 30 ? 0.15 : 0.03); q.p = at; }
+    return q.v + (p - q.p) * (ts === undefined ? 1 : 0) - settings.offset;
+  }
   // ---- tapping ----
   // the lane under the finger; on Easy and Normal a finger near a line counts for both sides of it
   laneAt(x) { const g = this.w.geo, f = (x - g.left) / g.lw, l = Math.max(0, Math.min(2, Math.floor(f))), o = Math.round(f); return [l, o > 0 && o < 3 && Math.abs(f - o) < 0.2 ? (o === l ? l - 1 : l + 1) : -1]; }
@@ -428,18 +428,18 @@ class Ride {
     this.counts[j]++; this.combo++; this.maxCombo = Math.max(this.maxCombo, this.combo); this.mult = Math.min(4, 1 + Math.floor(this.combo / 10)); this.score += PTS[j] * this.mult;
     this.say(j === 'perfect' ? 'PERFECT' : err < 0 ? 'EARLY' : 'LATE', j === 'perfect' ? 'top' : 'mid'); if (this.seen.tap < 12) this.seen.tap++;
   }
-  lose() { this.combo = 0; this.mult = 1; }
-  say(text, cls) { const e = $('call'); if (this.sayT !== text) { this.sayT = text; e.textContent = text; } e.className = 'c-' + cls; e.style.animation = 'none'; void e.offsetWidth; e.style.animation = ''; }
+  lose() { this.combo = 0; this.mult = 1; faceSay('bad'); }
+  say(text, cls) { const e = $('call'); if (this.sayT !== text) { this.sayT = text; e.textContent = text; } this.sayN = !this.sayN; e.className = 'c-' + cls + (this.sayN ? ' again' : ''); }
   hint(t) { if (this.hintT === t) return; this.hintT = t; const e = $('hint'); e.textContent = t || ''; e.classList.toggle('on', !!t); }
   paintHud(all) {
     if (all || this.score !== this._s) { this._s = this.score; $('score').textContent = this.score.toLocaleString(); }
-    if (all || this.combo !== this._c) { this._c = this.combo; $('combo').textContent = this.combo > 1 ? this.combo : ''; }
-    if (all || this.mult !== this._m) { this._m = this.mult; $('mult').textContent = '×' + this.mult; $('mult').classList.toggle('hot', this.mult > 1); }
+    if (all || this.combo !== this._c) { this._c = this.combo; $('combo').textContent = this.combo; }
+    if (all || this.mult !== this._m) { this._m = this.mult; $('mult').textContent = '×' + this.mult; $('mult').classList.toggle('hot', this.mult > 1); if (this.mult > 1) faceSay('good'); }
   }
   // ---- clock ----
   async pause() { if (this.state !== 'play') return; this.state = 'paused'; for (const id of [...this.touch.keys()]) this.touch.delete(id); await this.clock.pause(); cancelAnimationFrame(this.raf); $('pauseMenu').classList.remove('hidden'); }
   // come back in two beats early, so there is time to get your thumbs down
-  async resume() { $('pauseMenu').classList.add('hidden'); const back = this.clock.now(); if (back > 1500) this.clock.seek(back - Math.min(1600, this.period * 3)); else await this.clock.resume(); for (const n of this.notes) if (n.state === 1) n.state = 0; this.state = 'play'; this.lastPerf = performance.now(); this.raf = requestAnimationFrame(this.frame); }
+  async resume() { $('pauseMenu').classList.add('hidden'); this.sm = null; const back = this.clock.now(); if (back > 1500) this.clock.seek(back - Math.min(1600, this.period * 3)); else await this.clock.resume(); for (const n of this.notes) if (n.state === 1) n.state = 0; this.state = 'play'; this.lastPerf = performance.now(); this.raf = requestAnimationFrame(this.frame); }
   destroy() { this.state = 'done'; cancelAnimationFrame(this.raf); if (this.clock) this.clock.stop(); $('loading').classList.add('hidden'); $('intro').classList.add('hidden'); }
   async finish() { if (this.state === 'done') return; const was = this.state; this.state = 'done'; cancelAnimationFrame(this.raf); if (this.clock && was !== 'loading') this.clock.stop(); $('intro').classList.add('hidden'); this.hint(''); store.set('seen31', this.seen); this.pct = this.duration ? Math.max(0, Math.min(1, this.t() / this.duration)) : 0; showResults(this); }
 
@@ -455,33 +455,31 @@ class Ride {
     }
     const last = this.notes[this.notes.length - 1]; if ((last && now > last.time + last.len + 2600) || now > this.duration - 250 || (this.clock && this.clock.ended)) this.finish();
   }
-  frame = () => {
+  frame = ts => {
     if (this.state === 'done' || this.state === 'paused') return; this.raf = requestAnimationFrame(this.frame);
-    const pn = performance.now(), dt = Math.min(0.05, Math.max(0.001, (pn - this.lastPerf) / 1000)); this.govern(pn - this.lastPerf); this.lastPerf = pn;
-    const now = this.t(); if (this.state === 'play') this.rules(now); if (this.state === 'done') return;
+    const pn = ts === undefined ? performance.now() : ts, dt = Math.min(0.05, Math.max(0.001, (pn - this.lastPerf) / 1000)); this.lastPerf = pn;
+    const now = this.t(pn); if (this.state === 'play') this.rules(now); if (this.state === 'done') return;
     this.see(now, dt); this.w.draw(); this.paintHud();
-    const pw = Math.round(Math.max(0, Math.min(1000, 1000 * now / (this.duration || 1)))); if (pw !== this._pw) { this._pw = pw; $('progress').firstChild.style.transform = `scaleX(${pw / 1000})`; }
+    const pw = Math.round(Math.max(0, Math.min(200, 200 * now / (this.duration || 1)))); if (pw !== this._pw) { this._pw = pw; $('progress').firstChild.style.transform = `scaleX(${pw / 200})`; }
   };
+  // fills the same few objects every frame, so there is no litter for the phone to clean up mid-song
   see(now, dt) {
-    const w = this.w, A = this.cfg.approach, list = []; let hint = '';
-    for (let i = this.first; i < this.notes.length; i++) {
-      const n = this.notes[i], u = (n.time - now) / A; if (u > 1.03) break; if (n.hit) continue; const e = (n.time + n.len - now) / A; if (e < -0.3) continue; const dead = !!(n.missed || n.broke), on = n.state === 1;
-      list.push({ l: n.lane, u: on ? 0 : n.broke ? Math.min(u, -0.02) : u, u1: n.len ? e : undefined, on, dead, pair: n.pair && !dead });
-      if (!hint && !dead && u < 0.75 && u > -0.05) { if (n.len && this.seen.hold < 3) hint = 'Hold it until the end'; else if (this.seen.tap < 6) hint = 'Tap when a note fills its ring'; }
+    const w = this.w, A = this.cfg.approach, list = this.list, tr = this.tr, S = this.S; let hint = '', k = 0;
+    let last = this.first; while (last < this.notes.length && (this.notes[last].time - now) / A <= 1.03) last++;
+    for (let i = last - 1; i >= this.first && k < list.length; i--) {   // far ones first
+      const n = this.notes[i], u = (n.time - now) / A, e = (n.time + n.len - now) / A; if (n.hit || e < -0.3) continue; const dead = !!(n.missed || n.broke), on = n.state === 1, o = list[k++];
+      o.l = n.lane; o.u = on ? 0 : n.broke ? Math.min(u, -0.02) : u; o.u1 = n.len ? e : -9; o.on = on; o.dead = dead; o.pair = !!n.pair && !dead;
+      if (!dead && u < 0.75 && u > -0.05) { if (n.len && this.seen.hold < 3) hint = 'Hold it until the end'; else if (this.seen.tap < 6) hint = 'Tap when a note fills its ring'; }
     }
-    list.reverse(); this.hint(this.auto ? '' : hint); const press = [false, false, false]; for (const T_ of this.touch.values()) press[T_.lane] = true;
+    this.hint(this.auto ? '' : hint); const pr = tr.press; pr[0] = pr[1] = pr[2] = false; this.touch.forEach(T_ => { pr[T_.lane] = true; });
     const b = ((now - this.phase) / this.period % 1 + 1) % 1, beat = Math.pow(1 - b, 2.4), e = this.energy ? this.energy[Math.max(0, Math.min(this.energy.length - 1, Math.round(now * 0.03)))] || 0 : 0.6, kb = Math.ceil((now - this.phase) / this.period);
-    const inn = Math.max(0, Math.min(1, (now + LEAD_IN) / 1100)), end = Math.max(0, Math.min(1, (this.duration - 200 - now) / 900)); w.fade = Math.min(inn, end); w.blur = settings.shake ? 0.8 : 0;
-    w.ride(dt, { s: this.pos(now), beat: beat * (0.35 + 0.65 * e), energy: e, track: { notes: list, tb: [(this.phase + kb * this.period - now) / A, this.period / A, ((kb % 4) + 4) % 4], roll: (now / A * 2.4) % 1000, press, show: Math.max(0, Math.min(1, (now + LEAD_IN - 500) / 900)), hot: (this.mult - 1) / 3 } });
-  }
-  // keep it smooth: lower the picture size when frames run late, raise it again slowly when there is room
-  govern(ms) {
-    if (ms > 120 || this.noGov) return; this.dt.push(ms); if (this.dt.length < 50) return; const a = [...this.dt].sort((x, y) => x - y), med = a[25], p80 = a[40]; this.dt.length = 0; const w = this.w, G = this.gov = this.gov || { bad: 0, good: 0, tries: 0, ref: 0 };
-    if (med > 20.5 || p80 > 24) { G.good = 0; if (++G.bad < 2) return; G.bad = 0; if (G.tries >= 2 && med > 31 && med > G.ref * 0.9) { w.setScale(Math.min(1, G.s0)); w.noRefl = false; store.set('gov30', { s: w.scale, nr: false }); this.noGov = true; return; }   // capped at 30 by Low Power Mode: a smaller picture won't help
-      if (!G.tries) { G.s0 = w.scale; G.ref = med; } G.tries++; if (w.scale > 0.62) w.setScale(w.scale * 0.87); else if (!w.noRefl) w.noRefl = true; else if (w.scale > 0.46) w.setScale(w.scale * 0.88); store.set('gov30', { s: w.scale, nr: !!w.noRefl }); }
-    else { G.bad = 0; if (med < 17.4 && w.scale < 1 && ++G.good > 14 && G.tries < 2) { G.good = 0; w.setScale(Math.min(1, w.scale * 1.07)); store.set('gov30', { s: w.scale, nr: !!w.noRefl }); } }
+    w.fade = Math.min(Math.max(0, Math.min(1, (now + LEAD_IN) / 1100)), Math.max(0, Math.min(1, (this.duration - 200 - now) / 900))); w.sway = settings.shake ? 1 : 0;
+    tr.n = k; tr.tb0 = (this.phase + kb * this.period - now) / A; tr.tb1 = this.period / A; tr.tb2 = ((kb % 4) + 4) % 4; tr.roll = (now / A) % 1000; tr.show = Math.max(0, Math.min(1, (now + LEAD_IN - 500) / 900)) * w.fade; S.s = this.pos(now); S.beat = beat * (0.35 + 0.65 * e); S.energy = e; w.ride(dt, S);
   }
 }
+// the little portrait in the status bar is the album cover, boiled down to a few dots
+function faceOf(s) { const c = $('face'), x = c.getContext('2d'); x.fillStyle = '#2a2622'; x.fillRect(0, 0, 24, 24); coverOf(s).then(async u => { if (!u) return; const im = new Image(); im.src = u; await im.decode(); x.drawImage(im, 0, 0, 24, 24); }).catch(() => {}); }
+let faceT = 0; function faceSay(k) { const c = $('face'); c.className = k; clearTimeout(faceT); faceT = setTimeout(() => { c.className = ''; }, 260); }
 /* ---------- 5. recording a take ----------
    The song plays on a flat three-lane board and you tap it the way it should
    feel. Kept from the first version of the game (drawn by render.js). */
@@ -739,9 +737,9 @@ function showScreen(id) { SCREENS.forEach(s => $(s).classList.toggle('hidden', s
 // the picture behind the menus: one still of the world, no work for the phone while you scroll
 let still = null;
 function paint() {
-  if (!world || (game && game.state !== 'done')) return; const s = still || { bio: ['alley', 'nave', 'bridge', 'metro'][new Date().getDate() % 4], pal: ['steel', 'sodium', 'violet', 'teal'][new Date().getDate() % 4] };
-  const c = $('gl'), host = $('back'); c.classList.remove('hidden'); host.appendChild(c); world.resize(); world.fade = 1; world.blur = 0; world.setSections([{ s: -1e9, bio: s.bio, pal: s.pal, e: .8 }]);
-  world.cur = null; for (let i = 0; i < 2; i++) world.ride(0.016, { s: 5 + 12 * 7, beat: .5 }); world.draw();
+  if (!world || (game && game.state !== 'done')) return; const E = TTWorld.ENV, d = new Date().getDate(), q = still || [E[d % E.length], d];
+  const c = $('gl'), host = $('back'); c.classList.remove('hidden'); host.appendChild(c); world.resize(); world.fade = 1; world.build(q[0], q[1]); world.setSections([{ s: -1e9, k: q[2] === undefined ? 3 : q[2], e: .8 }]);
+  world.ride(0.016, { s: 5 + 12 * 7, beat: .5 }); world.draw();
 }
 const stageHome = () => { $('stage').appendChild($('gl')); };
 
@@ -772,7 +770,7 @@ async function togglePreview(s) {
 }
 const NOTE = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff66" stroke-width="1.4"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>');
 const cover = (img, s) => { img.src = NOTE; img.className = 'nocover'; if (s.cover) coverOf(s).then(u => { if (u) { img.src = u; img.className = ''; } }); };
-const bestOf = (best, s) => { let g = null; for (const d of ['easy', 'normal', 'hard', 'expert']) { const b = best[s.id + '|' + d]; if (b && b.v === 31) g = { d, ...b }; } return g; };
+const bestOf = (best, s) => { let g = null; for (const d of ['easy', 'normal', 'hard', 'expert']) { const b = best[s.id + '|' + d]; if (b && b.v === 32) g = { d, ...b }; } return g; };
 function trackRow(s, best) {
   const li = document.createElement('li'), b = document.createElement('button'); b.className = 'row'; const img = document.createElement('img'); img.alt = ''; img.loading = 'lazy'; cover(img, s);
   const t = document.createElement('span'); t.className = 't'; const n = document.createElement('b'); n.textContent = s.title; const a = document.createElement('i'); a.textContent = s.artist; t.append(n, a); b.append(img, t); const r = document.createElement('span'); r.className = 'r';
@@ -794,7 +792,7 @@ function renderTracks() {
 function openSheet(s) {
   sheetSong = s; cover($('shCover'), s); $('shT').textContent = s.title; $('shA').textContent = s.artist + (s.dur ? ' · ' + fmtT(s.dur) : ''); $('shPrev').classList.toggle('hidden', !!s.demo);
   const best = store.get('best', {}), box = $('shD'); box.textContent = '';
-  for (const d of ['easy', 'normal', 'hard', 'expert']) { const b = document.createElement('button'), r = best[s.id + '|' + d], ok = r && r.v === 31; b.className = 'dif' + (d === diff ? ' on' : ''); const n = document.createElement('b'), i = document.createElement('i'); n.textContent = DIFF[d].label; i.textContent = ok ? r.grade + ' · ' + r.score.toLocaleString() : DIFF[d].sub; b.append(n, i); b.onclick = () => play(s, d); box.append(b); }
+  for (const d of ['easy', 'normal', 'hard', 'expert']) { const b = document.createElement('button'), r = best[s.id + '|' + d], ok = r && r.v === 32; b.className = 'dif' + (d === diff ? ' on' : ''); const n = document.createElement('b'), i = document.createElement('i'); n.textContent = DIFF[d].label; i.textContent = ok ? r.grade + ' · ' + r.score.toLocaleString() : DIFF[d].sub; b.append(n, i); b.onclick = () => play(s, d); box.append(b); }
   $('sheet').classList.remove('hidden');
 }
 const closeSheet = () => { stopPreview(); $('sheet').classList.add('hidden'); };
@@ -814,9 +812,9 @@ function showResults(gm) {
   $('grade').textContent = grade; const cut = gm.pct < 0.9; $('resHead').textContent = cut ? DIFF[gm.diff].label + ', ended early' : DIFF[gm.diff].label; $('resTitle').textContent = gm.track.title; $('resArtist').textContent = gm.track.artist;
   const st = [['Score', gm.score.toLocaleString()], ['Perfect', Math.round(100 * c.perfect / judged) + '%'], ['Best streak', gm.maxCombo], ['Missed', c.miss]], box = $('resStats'); box.textContent = '';
   for (const [k, v] of st) { const d = document.createElement('div'), b = document.createElement('b'), s = document.createElement('span'); b.textContent = v; s.textContent = k; d.append(b, s); box.append(d); }
-  const best = store.get('best', {}), key = gm.track.id + '|' + gm.diff, prev = best[key] && best[key].v === 31 ? best[key] : null; let line = '';
-  if (cut) line = 'Play to the end to save a score.'; else if (!gm.score) line = 'No notes hit.'; else if (!prev || gm.score > prev.score) { best[key] = { score: gm.score, grade, v: 31 }; store.set('best', best); line = prev ? 'New best. It was ' + prev.score.toLocaleString() + '.' : 'First score on this level.'; } else line = 'Best: ' + prev.score.toLocaleString() + ' (' + prev.grade + ')';
-  $('resBest').textContent = line; const sec = world && world.cur; if (sec) still = { bio: sec.bio, pal: sec.pal }; game = null; showScreen('results');
+  const best = store.get('best', {}), key = gm.track.id + '|' + gm.diff, prev = best[key] && best[key].v === 32 ? best[key] : null; let line = '';
+  if (cut) line = 'Play to the end to save a score.'; else if (!gm.score) line = 'No notes hit.'; else if (!prev || gm.score > prev.score) { best[key] = { score: gm.score, grade, v: 32 }; store.set('best', best); line = prev ? 'New best. It was ' + prev.score.toLocaleString() + '.' : 'First score on this level.'; } else line = 'Best: ' + prev.score.toLocaleString() + ' (' + prev.grade + ')';
+  $('resBest').textContent = line; const sec = world && world.cur; if (sec) still = [world.env, world.seed, sec.k | 0]; game = null; showScreen('results');
 }
 
 // wiring
@@ -858,7 +856,7 @@ showOffset();
 
 // Pick up new versions by itself: Safari and home-screen apps can hold on to
 // an old page, so compare with version.json and reload onto a fresh URL.
-const VERSION = 31;
+const VERSION = 32;
 async function checkVersion() {
   // also inside Slop Arcade, where the phone often resumes the old page instead of loading it again
   if ((EMBED && window.top !== window) || build.busy || (game && game.state !== 'done')) return;

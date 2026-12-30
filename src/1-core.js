@@ -26,7 +26,7 @@ if (!store.get('v18', false)) {
 const DIFF = {
   easy:   { approach: 1650, label: 'Easy',   lanes: 3, sub: 'Beats only' },
   normal: { approach: 1400, label: 'Normal', lanes: 3, sub: 'The groove' },
-  hard:   { approach: 1200, label: 'Hard',   lanes: 3, sub: 'Fuller, more doubles' },
+  hard:   { approach: 1200, label: 'Hard',   lanes: 3, sub: 'Longer runs' },
   expert: { approach: 1050, label: 'Expert', lanes: 3, sub: 'Every hit' },
 };
 const theme = () => ({ name: 'Midnight', colors: ['#dfe3ff', '#aab4ff', '#7f8cff', '#c4cbff'], ink: '#b8c0ff' });   // the recording screen
@@ -140,7 +140,7 @@ async function hostedFor(s) {
 // matches one uses it, also when it was added long ago; every other song gets
 // its map from the same rules, fed by what the phone heard in the file.
 let charts = [];
-const chartsReady = fetch('charts-31.json').then(r => r.ok ? r.json() : null)
+const chartsReady = fetch('charts-32.json').then(r => r.ok ? r.json() : null)
   .then(j => { if (j && j.format === 2) charts = j.songs; }).catch(() => {});
 const chartFor = s => s.demo ? null : charts.find(c => c.id === s.id) || charts.find(c => c.size === s.size) ||
   charts.find(c => norm(c.title) === norm(s.title) && norm(c.artist) === norm(s.artist) && Math.abs(c.dur - s.dur) < 1500) || null;

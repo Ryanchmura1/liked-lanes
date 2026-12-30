@@ -12,8 +12,8 @@
 <meta name="theme-color" content="#08090c">
 <link rel="icon" href="icon-192.png">
 <!--HEAD-->
-<link rel="preload" href="art/f/anton.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style-31.css">
+<link rel="preload" href="art/f/jersey.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style-32.css">
 </head>
 <body>
 <div id="back" aria-hidden="true"></div>
@@ -34,7 +34,7 @@
     <div class="prepbar hidden" id="prepBar"><i></i></div>
     <div id="empty" class="hidden">
       <h2>Tap along to your own songs</h2>
-      <p>Pick music files. Each one becomes a level: the notes follow its beat, and the place around you changes with each part. It all happens on this device and your music never leaves it.</p>
+      <p>Pick music files. Each one becomes a level: the notes follow its beat, and every song gets its own place to ride through. It all happens on this device and your music never leaves it.</p>
       <button id="addBtn2" class="go">Add songs</button>
       <button id="folderBtn" class="line">Add a whole folder</button>
       <button id="demoBtn" class="line">Try the demo song</button>
@@ -62,8 +62,7 @@
 <section id="game" class="screen hidden">
   <div id="stage"><canvas id="gl"></canvas><canvas id="cv" class="hidden"></canvas></div>
   <div id="progress"><i></i></div>
-  <div class="hud"><div id="score">0</div><button id="pauseBtn" class="icon" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg></button></div>
-  <div id="hudR" class="off"><span id="mult">×1</span><span id="combo"></span></div>
+  <div id="hudR" class="off"><div><b id="score">0</b><i>Score</i></div><div><b id="mult">×1</b><i>Bonus</i></div><canvas id="face" width="24" height="24" aria-hidden="true"></canvas><div><b id="combo">0</b><i>Streak</i></div><button id="pauseBtn" aria-label="Pause"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1h3v10H2zM7 1h3v10H7z"/></svg></button></div>
   <div id="call" aria-live="off"></div>
   <div id="hint"></div>
   <div id="intro" class="hidden"><b id="introT"></b><span id="introA"></span><i id="introD"></i></div>
@@ -84,7 +83,7 @@
   <div class="col">
     <header class="top"><h1>Settings</h1><button id="settingsDone" class="add">Done</button></header>
     <div class="block"><h3>Timing <b id="offsetVal">0 ms</b></h3><input id="offset" type="range" min="-250" max="250" step="5" aria-label="Timing"><p class="fine">If you keep hearing the beat after a note reaches its ring, raise it. If you hear it before, lower it. Bluetooth headphones often need about +150.</p></div>
-    <div class="block"><label class="tick"><input id="taps" type="checkbox"><span>Tap sounds</span></label><label class="tick"><input id="shake" type="checkbox"><span>Motion blur</span></label></div>
+    <div class="block"><label class="tick"><input id="taps" type="checkbox"><span>Tap sounds</span></label><label class="tick"><input id="shake" type="checkbox"><span>Camera sway</span></label></div>
     <div class="block"><h3>Your songs</h3><p class="fine" id="storeNote"></p><button id="rebuildBtn" class="line">Listen to every song again</button><button id="recBtn" class="line">Record a take</button><button id="clearBtn" class="line bad">Remove all songs</button></div>
   </div>
 </section>
@@ -114,12 +113,11 @@
 <div id="dialog" class="over hidden" role="alertdialog" aria-modal="true" aria-labelledby="dlgTitle"><div class="card menu"><h2 id="dlgTitle"></h2><p id="dlgText"></p><button id="dlgOk" class="go">OK</button></div></div>
 
 <script>window.LL_EMBED = true;</script>
-<script src="/lib/three.min.js"></script>
 <script src="analysis-30.js"></script>
-<script src="groove-31.js"></script>
+<script src="groove-32.js"></script>
 <script src="render.js"></script>
-<script src="world-31.js"></script>
-<script src="app-31.js"></script>
+<script src="world-32.js"></script>
+<script src="app-32.js"></script>
 <!--TAIL-->
 </body>
 </html>

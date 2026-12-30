@@ -1,22 +1,26 @@
 /* TapTap beat maps. Turns "how hard does each kind of sound hit on every 16th"
-   into something to play. The weights come from Ryan's own take of "lose
-   control" (2026-12-29): he plays the groove - kick, snare and the lead's
-   attacks, on beats and 8ths - in short figures that repeat, with doubles on
-   the big hits. So: score every 16th, find the parts of the song that are the
-   same, give each part one two-bar figure, and play that figure every time the
-   part returns. Used by the game for added songs and by node for charts.
+   into something to play. How it decides was learned from charts people made
+   (StepMania and Frets on Fire, see tools/melody/v32): before looking at them
+   the old version was run on the same songs, and it chose good beats but laid
+   them out like a machine. What people do instead, and this now does too:
+   - the number of notes follows the song, it is not the same in every bar
+   - the rhythm of a part comes back, the lanes mostly change
+   - runs go across the lanes; the same lane twice is rare and means something
+   - doubles are accents, and about one note in ten is held
+   Used by the game for added songs and by node for charts.
    Input  f: { n, per, dur, t[n+1], X[n][kick,snare,hat,voc,oth,bass], E[n][drums,bass,other,vocals,all], pitch[n], sus[n], lock, ons? }
-   Output { easy|normal|hard|expert: [[ms, lane, holdMs, kind]], parts: [[ms, part, energy]] }
-   kind is always 0 (v30 had walls to dodge as kind 1) */
+   Output { easy|normal|hard|expert: [[ms, lane, holdMs, 0]], parts: [[ms, part, energy]] } */
 (function (root) {
 'use strict';
 const WT = [0.64, 0.36, 0.15, 0.35, 0.71, 0.15];
-//             targets/second at full energy, smallest gap in 16ths, odd 16ths allowed per bar, doubles
+// weights fitted to the human charts: kick, snare, hat, lead, bass; the same spot in the bars around; place in the bar (1, 3, 2+4, 8ths, 16ths)
+const HW = [0.52, 0.55, 0.40, 0.80, 0.62], HR = [0.23, 0.39, 0.30, 0.59, 0.45], HM = [0.63, 0.23, -0.12, -0.02, -0.73];
+//           notes a second, smallest gap in ms and in 16ths, pull towards the beat, doubles, holds
 const DIFF = {
-  easy:   { rate: 1.05, gap: 4, odd: 0, dbl: 0 },
-  normal: { rate: 1.65, gap: 2, odd: 0, dbl: 0.07 },
-  hard:   { rate: 2.35, gap: 2, odd: 1, dbl: 0.15 },
-  expert: { rate: 3.15, gap: 1, odd: 4, dbl: 0.22 },
+  easy:   { rate: 1.20, ms: 400, gap: 2, beat: 2.0, dbl: 0,    hold: 0.12, odd: -9 },
+  normal: { rate: 2.15, ms: 230, gap: 2, beat: 1.0, dbl: 0.04, hold: 0.12, odd: -9 },
+  hard:   { rate: 3.20, ms: 150, gap: 1, beat: 0.25, dbl: 0.07, hold: 0.10, odd: -0.5 },
+  expert: { rate: 4.40, ms: 105, gap: 1, beat: 0.0, dbl: 0.09, hold: 0.08, odd: 0 },
 };
 const pct = (a, p) => { const s = Float64Array.from(a).sort(); return s.length ? s[Math.min(s.length - 1, Math.floor(p * (s.length - 1)))] : 0; };
 const mean = a => { let s = 0; for (const v of a) s += v; return a.length ? s / a.length : 0; };
@@ -69,76 +73,84 @@ function prepare(f) {
   return { st, N, T, X, E, S, Y, pitch, sus, parts, cl, bar: f.per * st * 4 };
 }
 
-function figure(c, D, bar, prev, seed) {
-  // which 16ths: the strongest, never closer than the thumbs like
-  const want = Math.max(D.gap === 4 ? 2 : 3, Math.round(D.rate * bar / 1000 * (0.55 + 0.45 * c.energy)));
-  const gap = Math.max(D.gap, bar / 16 < 104 ? 2 : 1), on = [];
-  for (const b of [0, 16]) {
-    const o = Array.from({ length: 16 }, (_, i) => b + i).sort((x, y) => c.prof[y] - c.prof[x]); let n = 0, odd = 0;
-    const cap = D.gap === 1 ? 16 : 16 / D.gap;
-    for (const q of o) {
-      if (n >= Math.min(want, cap)) break;
-      const isOdd = q % 2 === 1; if (isOdd && (odd >= D.odd || bar / 16 < 104)) continue;
-      const g = isOdd || on.some(p => p % 2 === 1 && Math.abs(p - q) < 2) ? 1 : gap;
-      if (on.some(p => { const d = Math.min(Math.abs(p - q), 32 - Math.abs(p - q)); return d < g; })) continue;
-      on.push(q); n++; if (isOdd) odd++;
-    }
+// how much a person would want a note on each 16th
+function wish(g) {
+  const { N, Y, E, X, pitch, parts, cl } = g, S = new Float64Array(N), lead = y => Math.max(y[3], y[4]), five = y => [y[0], y[1], y[2], lead(y), y[5]];
+  for (let k = 0; k < N; k++) {
+    let v = five(Y[k]).reduce((a, x, j) => a + x * HW[j], 0) * 1.6, c = 0; const r = [0, 0, 0, 0, 0];
+    for (const d of [-32, -16, 16, 32]) if (Y[k + d]) { five(Y[k + d]).forEach((x, j) => { r[j] += x; }); c++; }
+    r.forEach((x, j) => { v += x / (c || 1) * HR[j]; }); const m = k % 16;
+    v += HM[m === 0 ? 0 : m === 8 ? 1 : m % 4 === 0 ? 2 : m % 2 === 0 ? 3 : 4] + (pitch[k] ? 0.55 : 0) + Math.min(1.2, E[k][4]) * 0.6;
+    if (Math.max(...Y[k]) < 0.16) v -= 2.2; if (Math.max(E[k][4], E[Math.min(N - 1, k + 1)][4]) < 0.07) v = -9; S[k] = v;
   }
-  on.sort((a, b) => a - b);
-  // doubles: the hardest drum hits on the beat, both outer lanes, with the middle lane answering
-  const dbl = new Set(); const nd = Math.round(on.length * D.dbl * (c.energy > 0.72 ? 1.35 : c.energy > 0.5 ? 0.6 : 0));
-  on.filter(q => q % 4 === 0).sort((a, b) => (c.kick[b] + c.sn[b] + c.prof[b] * 0.4) - (c.kick[a] + c.sn[a] + c.prof[a] * 0.4)).slice(0, nd).forEach(q => dbl.add(q));
-  // lanes: low sounds left, high right, following the tune where there is one
-  const u = q => c.P[q] ? Math.max(0, Math.min(1, (c.P[q] - c.lo) / (c.hi - c.lo))) : Math.max(0, Math.min(1, 0.5 + 0.45 * (c.sn[q] + 0.5 * c.hat[q] - c.kick[q] * 1.1)));
-  let beam = [{ c: 0, l: [] }];
-  on.forEach((q, i) => {
-    const nx = [];
-    for (const s of beam) for (let l = 0; l < 3; l++) {
-      let k = s.c + 0.55 * Math.abs(l / 2 - u(q));
-      if (i) {
-        const g = q - on[i - 1], a = s.l[i - 1]; let run = 1; while (i - run >= 0 && s.l[i - run] === l) run++;
-        if (a === l) k += (g <= 1 ? 1.1 : g === 2 ? 0.16 : 0.05) + (run === 4 ? 0.5 : run > 4 ? 1.3 : 0);
-        if (Math.abs(a - l) === 2 && g <= 1) k += 0.5;
-        if (c.P[q] && c.P[on[i - 1]] && Math.abs(c.P[q] - c.P[on[i - 1]]) > 0.6 && Math.sign(l - a) !== Math.sign(c.P[q] - c.P[on[i - 1]])) k += 0.3;
+  // a part keeps its rhythm: lean on what the same spot does each time the part is played
+  const prof = cl.map(c => { const p = new Float64Array(32), n = new Float64Array(32); for (const u of c.us) for (let k = u * 64; k < Math.min(N, u * 64 + 64); k++) if (S[k] > -8) { p[k % 32] += S[k]; n[k % 32]++; } return p.map((v, i) => v / (n[i] || 1)); });
+  for (let k = 0; k < N; k++) if (S[k] > -8) S[k] = 0.6 * S[k] + 0.4 * prof[parts[k >> 6]][k % 32];
+  return S;
+}
+// the set of spots with the highest total wish, never closer than the thumbs like; the bar to clear is set so that the whole song gets the wanted amount
+function choose(g, S, D) {
+  const N = g.N, slot = g.bar / 16, gap = Math.max(D.gap, Math.ceil(D.ms / slot - 0.12)), V = new Float64Array(N), secs = N * slot / 1000;
+  for (let k = 0; k < N; k++) V[k] = S[k] + (k % 4 === 0 ? D.beat : k % 2 === 0 ? 0 : D.odd);
+  let live = 0; for (let k = 0; k < N; k++) if (g.E[k][4] > 0.2) live++;
+  const want = D.rate * live * slot / 1000 * Math.pow(Math.max(0.7, Math.min(1.35, 500 / (slot * 4))), 0.35); let lo = -4, hi = 9, best = [];
+  for (let it = 0; it < 22; it++) {
+    const th = (lo + hi) / 2, A = new Float64Array(N + 1), take = new Uint8Array(N);
+    for (let k = 0; k < N; k++) { const w = V[k] - th, b = w > 0 ? w + A[Math.max(0, k + 1 - gap)] : -1; if (b > A[k]) { A[k + 1] = b; take[k] = 1; } else A[k + 1] = A[k]; }
+    const on = []; for (let k = N - 1; k >= 0;) if (take[k]) { on.push(k); k -= gap; } else k--; on.reverse(); best = on; if (on.length > want) lo = th; else hi = th;
+  }
+  // no long hole while the music plays
+  const out = []; let last = -32; for (const k of [...best, N]) { while (k - last > 24) { let b = -1; for (let q = last + 12; q <= Math.min(last + 20, k - gap - 1); q += 2) if (S[q] > -2 && (b < 0 || V[q] > V[b])) b = q; if (b < 0) { last += 16; continue; } out.push(b); last = b; } if (k < N) { out.push(k); last = k; } }
+  return out;
+}
+function rnd(a) { a = Math.imul(a ^ a >>> 15, 0x2c1b3c6d); a = Math.imul(a ^ a >>> 12, 0x297a2d39); return ((a ^ a >>> 15) >>> 0) / 4294967296; }
+function lanes(g, on, D, dbl, seed) {
+  // each two-bar phrase looks back at the last one with the same rhythm: the same lanes, then the mirror, then something new
+  const ph = [], seen = new Map(); on.forEach((k, i) => { const p = k >> 5; (ph[p] = ph[p] || { a: i, q: [] }).q.push(k & 31); });
+  const goal = new Int8Array(on.length).fill(-1), L = new Int8Array(on.length), slot = g.bar / 16;
+  let beam = [{ c: 0, l: null, a: -1, b: -1, run: 0, up: null, n: [0, 0, 0] }];
+  const ks = Object.keys(ph).map(Number);
+  for (const pi of ks) {
+    const P = ph[pi], key = g.parts[pi >> 1] + ':' + P.q.join(), prev = seen.get(key), turn = prev ? prev.n : 0;
+    for (let j = 0; j < P.q.length; j++) {
+      const i = P.a + j, k = on[i], nx = []; let want = -1; if (prev) { const w = prev.L[j]; want = turn % 4 === 2 ? 2 - w : turn % 4 === 3 ? -1 : w; }
+      const g0 = i ? k - on[i - 1] : 99, ms = g0 * slot, p0 = i ? g.pitch[on[i - 1]] : 0, p1 = g.pitch[k], same = p0 && p1 && Math.abs(p0 - p1) < 0.6, dir = p0 && p1 && !same && g0 <= 8 ? Math.sign(p1 - p0) : 0;
+      for (const s of beam) for (let l = 0; l < 3; l++) {
+        let c = s.c + rnd(seed * 7919 + pi * 131 + j * 17 + l) * 0.55;
+        if (s.a >= 0) {
+          if (l === s.a) c += ms < 170 ? 3 : same && ms > 220 ? 0.15 + 0.5 * s.run : 1.1 + s.run; else if (s.b === l) c += 0.2; else if (s.b >= 0 && s.b !== s.a) c -= 0.06;
+          if (dir) c += Math.sign(l - s.a) === dir ? -0.32 : 0.12; if (Math.abs(l - s.a) === 2 && ms < 140) c += 0.25;
+        }
+        if (want >= 0) c += want === l ? -0.9 : 0.2;
+        if (dbl.has(k)) c += 0; else if (i && dbl.has(on[i - 1]) && ms < 420) c += l === 1 ? -0.8 : 0.2; if (i + 1 < on.length && dbl.has(on[i + 1]) && (on[i + 1] - k) * slot < 420) c += l === 1 ? -0.8 : 0.2;
+        const n = s.n.slice(); n[l]++; const m = Math.min(...n), M = Math.max(...n); c += 0.02 * Math.max(0, M - m - 4);
+        nx.push({ c, l: { p: s.l, v: l }, a: l, b: s.a, run: l === s.a ? s.run + 1 : 0, n });
       }
-      const h = on.indexOf(q - 8); if (h >= 0) k += s.l[h] === l ? -0.3 : 0;
-      const w = on.indexOf(q - 16); if (w >= 0) k += s.l[w] === l ? -0.45 : 0.05;
-      if (dbl.size && !dbl.has(q) && [...dbl].some(d => Math.abs(d - q) <= 2)) k += l === 1 ? -0.7 : 0;
-      nx.push({ c: k + ((seed * 7 + q * 3 + l * 5) % 11) * 0.006, l: [...s.l, l] });
+      nx.sort((x, y) => x.c - y.c); beam = nx.slice(0, 48);
     }
-    nx.sort((a, b) => a.c - b.c); beam = nx.slice(0, 160);
-  });
-  let L = beam[0].l;
-  if (prev && prev.join() === L.join()) L = L.map(l => 2 - l);     // a new part should not look like the last one
-  const spread = new Set(L).size; if (spread === 1 && L.length > 3) L = L.map((l, i) => on[i] % 8 < 4 ? l : (l + 1) % 3);
-  return { on, L, dbl };
+    // settle the phrase, so the next one can answer it
+    let w = beam[0].l; for (let j = P.q.length - 1; j >= 0; j--) { L[P.a + j] = w.v; w = w.p; }
+    beam = [beam[0]]; beam[0].n = beam[0].n.map(x => x * 0.5); seen.set(key, { L: Array.from(L.slice(P.a, P.a + P.q.length)), n: turn + 1 });
+  }
+  return L;
 }
 
 function build(f) {
   if (f.lock < 0.15 && f.ons) return loose(f);
-  const g = prepare(f), out = { parts: [] };
+  const g = prepare(f), out = { parts: [] }, S = wish(g), slot = g.bar / 16;
   g.parts.forEach((p, u) => { if (!u || g.parts[u - 1] !== p) out.parts.push([Math.max(0, Math.round(g.T(u * 64))), p, Math.round(g.cl[p].energy * 100) / 100]); });
+  let di = 0;
   for (const d of Object.keys(DIFF)) {
-    const D = DIFF[d], figs = []; let prev = null;
-    g.cl.forEach((c, i) => { figs[i] = figure(c, D, g.bar, prev, i); prev = figs[i].L; });
-    let ev = [];
-    for (let k = 0; k < g.N; k++) {
-      const u = k >> 6, F = figs[g.parts[u]], i = F.on.indexOf(k % 32); if (i < 0) continue;
-      const near = Math.max(g.E[k][4], g.E[Math.min(g.N - 1, k + 1)][4]); if (near < 0.07) continue;     // the song has stopped
-      // where this pass of the part leaves a hole, leave it too
-      let hit = 0; for (let j = 0; j < 6; j++) hit = Math.max(hit, g.Y[k][j] * (j === 2 ? 0.6 : 1)); if (hit < 0.16 && k % 16) continue;
-      ev.push({ k, l: F.L[i], d: F.dbl.has(k % 32) });
-    }
-    // holds: a sustained sound with nothing else to do until the next target
-    let holds = 0; const notes = [];
-    ev.forEach((e, i) => {
-      const nk = i + 1 < ev.length ? ev[i + 1].k : g.N, room = nk - e.k, t = g.T(e.k);
-      let len = 0; const calm = g.E[e.k][0] < 0.12;
-      if (!e.d && room >= 4 && g.sus[e.k] >= (calm ? 2.5 : 3.5) && holds < 0.12 * (i + 8)) { const q = Math.min(room - 2, Math.round(Math.max(3, g.sus[e.k])), 12); if (q >= 2) { len = Math.round(g.T(e.k + q) - t); if (len < 380) len = 0; } }
-      if (len) holds++;
-      if (e.d) notes.push([Math.round(t), 0, 0, 0], [Math.round(t), 2, 0, 0]); else notes.push([Math.round(t), e.l, len, 0]);
-    });
-    out[d] = notes.filter(n => n[0] > 1900 && n[0] < f.dur - 1300).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const D = DIFF[d], on = choose(g, S, D).filter(k => { const t = g.T(k); return t > 1900 && t < f.dur - 1300; }), M = on.length; di++;
+    // doubles: the hardest hits, first of all where a new part starts
+    const hit = k => g.Y[k][0] + g.Y[k][1] + 0.5 * g.Y[k][2] + (k % 16 === 0 ? 0.6 : k % 8 === 0 ? 0.2 : 0) + (k % 64 === 0 && k && g.parts[k >> 6] !== g.parts[(k >> 6) - 1] ? 1.5 : k % 128 === 0 ? 0.5 : 0) + (g.cl[g.parts[k >> 6]].energy - 0.7), dbl = new Set();
+    on.map((k, i) => [k, i]).filter(([k, i]) => k % 4 === 0 && g.cl[g.parts[k >> 6]].energy > 0.5 && (!i || (k - on[i - 1]) * slot > 215) && (i + 1 >= M || (on[i + 1] - k) * slot > 215)).sort((a, b) => hit(b[0]) - hit(a[0])).some(([k]) => { if (dbl.size >= D.dbl * M) return true; if (![...dbl].some(q => Math.abs(q - k) < 8)) dbl.add(k); return false; });
+    // holds: sounds that ring on, spread over the song
+    const len = new Float64Array(M), cand = []; on.forEach((k, i) => { if (dbl.has(k)) return; const room = (i + 1 < M ? on[i + 1] : g.N) - k, rest = Math.max(1, Math.round(150 / slot)); let q = Math.min(room - rest, Math.round(Math.max(g.sus[k], 2)), 14); if (q * slot < 280 || g.sus[k] < 1.0) return; let e = 0; for (let j = k; j < k + q && j < g.N; j++) e += g.E[j][4]; if (e / q < 0.12) return; cand.push([i, q, Math.min(q * slot, 1600) / 1000 + 0.35 * Math.min(4, g.sus[k]) + (g.E[k][0] < 0.12 ? 0.5 : 0)]); });
+    const near = []; cand.sort((a, b) => b[2] - a[2]).some(([i, q]) => { if (near.length >= D.hold * M) return true; if (near.filter(j => Math.abs(j - i) < 8).length < 3) { near.push(i); len[i] = q; } return false; });
+    const L = lanes(g, on, D, dbl, di), notes = [];
+    on.forEach((k, i) => { const t = Math.round(g.T(k)); if (dbl.has(k)) notes.push([t, 0, 0, 0], [t, 2, 0, 0]); else notes.push([t, L[i], len[i] ? Math.round(g.T(k + len[i]) - g.T(k)) : 0, 0]); });
+    out[d] = notes;
   }
   return out;
 }

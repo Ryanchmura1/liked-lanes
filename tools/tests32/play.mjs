@@ -1,0 +1,11 @@
+import pkg from '/opt/node22/lib/node_modules/playwright/index.mjs'; import {spawn} from 'child_process'; import fs from 'fs';
+export const songs=JSON.parse(fs.readFileSync('/root/w/songs.json'));
+export async function open(port,{w=390,h=844,dsf=1,dir='/root/w/site3',ctxDir}={}){ const srv=spawn('python3',['-m','http.server',String(port),'--bind','127.0.0.1'],{cwd:dir,stdio:'ignore'}); await new Promise(r=>setTimeout(r,500));
+ const args=['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist','--autoplay-policy=no-user-gesture-required'];
+ const c=await pkg.chromium.launchPersistentContext(ctxDir||`/tmp/pw${port}${Date.now()}`,{args,viewport:{width:w,height:h},deviceScaleFactor:dsf,hasTouch:true,userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',serviceWorkers:'block'}); const p=c.pages()[0]||await c.newPage(); const errs=[];
+ p.on('console',m=>{if(['error','warning'].includes(m.type())&&!/GPU stall|GroupMarker|manifest|icon-180|fonts.g|404/.test(m.text())){errs.push(m.text());console.log('!',m.text().slice(0,500))}}); p.on('pageerror',e=>{errs.push(e.message);console.log('PE',e.stack.slice(0,500))});
+ return {p,c,errs,close:async()=>{await c.close();srv.kill()}}; }
+export async function add(p,ids){ await p.setInputFiles('#fileIn',ids.map(i=>({name:songs[i].file,mimeType:'audio/mpeg',buffer:fs.readFileSync(`/root/w/audio/${String(i).padStart(2,'0')}.mp3`)}))); await p.waitForFunction(n=>__ll.songs.length>=n&&__ll.songs.every(s=>s.lv||s.err),ids.length,{timeout:110000}); }
+// take over the song clock so slow drawing here does not matter
+export async function ride(p,i,d,auto=true){ await p.evaluate(async([i,d,auto])=>{ window.raf0=requestAnimationFrame; const g=new __ll.Ride(i<0?__ll.DEMO:__ll.songs[i],d,auto); __ll.stageHome(); const s=__ll.startGame(g); await s; cancelAnimationFrame(g.raf); window.requestAnimationFrame=()=>0; g.noGov=true; window.PT=performance.now(); performance.now=()=>PT; g.lastPerf=PT; window.TT_=-2600; g.clock.now=()=>TT_; actx0(); function actx0(){} 
+   window.step=(ms,draw)=>{ const w=g.w,dr=w.draw; const n=Math.round(ms/16.667); for(let k=0;k<n;k++){ TT_+=16.667; PT+=16.667; if(!draw||k<n-1) w.draw=()=>{}; else w.draw=dr; g.frame(); w.draw=dr; if(g.state==='done')return 'done'; } return g.state; }; },[i,d,auto]); }
