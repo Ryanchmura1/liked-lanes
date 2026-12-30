@@ -1,0 +1,1 @@
+cd /root/w/bin; (node envs4.mjs 8971 390x844 p 0,1,2,3 candy beach reef rainbow toys farm & node envs4.mjs 8972 390x844 p 0,1,2,3 clock sky fair noir ice desert & node envs4.mjs 8973 390x844 p 0,1,2,3 jungle orbit city metro sewer church hell & node envs4.mjs 8974 390x844 p 0,1,2,3 base crypt meat grid manor palace & wait) 2>&1 | grep -v Worker

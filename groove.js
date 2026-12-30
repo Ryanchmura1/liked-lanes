@@ -141,7 +141,7 @@ function build(f) {
   g.parts.forEach((p, u) => { if (!u || g.parts[u - 1] !== p) out.parts.push([Math.max(0, Math.round(g.T(u * 64))), p, Math.round(g.cl[p].energy * 100) / 100]); });
   let di = 0;
   for (const d of Object.keys(DIFF)) {
-    if (d === 'expert' && f.hits && f.hits.length > 60) { out[d] = detail(g, f, S, out.hard); continue; }
+    if (d === 'expert' && f.hits && f.hits.length > 60) { out[d] = fill(detail(g, f, S, out.hard), d, f); continue; }
     const D = DIFF[d], on = choose(g, S, D).filter(k => { const t = g.T(k); return t > 1900 && t < f.dur - 1300; }), M = on.length; di++;
     // doubles: the hardest hits, first of all where a new part starts
     const hit = k => g.Y[k][0] + g.Y[k][1] + 0.5 * g.Y[k][2] + (k % 16 === 0 ? 0.6 : k % 8 === 0 ? 0.2 : 0) + (k % 64 === 0 && k && g.parts[k >> 6] !== g.parts[(k >> 6) - 1] ? 1.5 : k % 128 === 0 ? 0.5 : 0) + (g.cl[g.parts[k >> 6]].energy - 0.7), dbl = new Set();
@@ -151,7 +151,7 @@ function build(f) {
     const near = []; cand.sort((a, b) => b[2] - a[2]).some(([i, q]) => { if (near.length >= D.hold * M) return true; if (near.filter(j => Math.abs(j - i) < 8).length < 3) { near.push(i); len[i] = q; } return false; });
     const L = lanes(g, on, D, dbl, di), notes = [];
     on.forEach((k, i) => { const t = Math.round(g.T(k)); if (dbl.has(k)) notes.push([t, 0, 0, 0], [t, 2, 0, 0]); else notes.push([t, L[i], len[i] ? Math.round(g.T(k + len[i]) - g.T(k)) : 0, 0]); });
-    out[d] = notes;
+    out[d] = fill(notes, d, f);
   }
   return out;
 }
@@ -190,6 +190,56 @@ function detail(g, f, S, hard) {
   notes.reverse(); const own = new Set(times); return notes.filter((n, i) => own.has(n[0]) || !notes.some((q, j) => j !== i && Math.abs(j - i) < 4 && q[1] === n[1] && Math.abs(q[0] - n[0]) < 135));
 }
 
+/* No dead stretches. The bar grid misses quiet parts and parts that float off the
+   beat (a piano intro, an outro): the song goes on and nothing falls. There, the
+   notes come from the hits themselves, judged against how loud it is right there,
+   at the moment they sound and on the pulse the part has of its own. Notes that
+   were there already are never touched. */
+//               a hole is longer than, notes about every, never closer than (ms)
+const FILL = { easy: [2600, 1050, 560], normal: [1900, 640, 330], hard: [1450, 430, 210], expert: [1250, 360, 180] };
+function eventsOf(f) {
+  if (f.ev) return f.ev; const H = f.hits || [], E = [], en = t => { let a = 0, b = f.n - 1; while (a < b) { const m = a + b + 1 >> 1; if (f.t[m] <= t) a = m; else b = m - 1; } return a; };
+  for (const [t, b, v] of H) { const p = E[E.length - 1], w = v * [1, 1, 0.45, 1, 1.1, 0.75][b]; if (p && t - p.t0 < 42) { if (w > p.m) { p.m = w; p.t = t; p.b = b; } p.v += w * 0.4; } else E.push({ t0: t, t, m: w, v: w * 0.6, b, k: 0 }); }
+  for (const e of E) { e.v += e.m * 0.4; e.k = en(e.t); }
+  // loud or soft is a matter of what is around it
+  let a = 0, b = 0; for (const e of E) { while (E[a].t < e.t - 5000) a++; while (b < E.length && E[b].t < e.t + 5000) b++; e.r = Math.min(1.4, e.v / Math.max(0.07, pct(E.slice(a, b).map(q => q.v), 0.85))); }
+  if (f.lock < 0.3) return f.ev = E;
+  // there is a beat: soft hits are felt on it, so they go to the nearest 16th; a clear hit that sits elsewhere stays where it sounds
+  const at = new Map(); for (const e of E) { while (e.k + 1 < f.n && f.t[e.k + 1] - e.t < e.t - f.t[e.k]) e.k++; const d = Math.abs(e.t - f.t[e.k]); if (d < 26 || e.r < 0.95) { e.t = f.t[e.k]; e.s = e.k; e.g = e.k % 4 === 0 ? 0.4 : e.k % 2 === 0 ? 0.22 : -0.3; } else { e.s = -1; e.g = -0.1; } const key = e.s < 0 ? 'x' + e.t : e.s, o = at.get(key); if (!o || o.r < e.r) at.set(key, o ? { ...e, r: Math.min(1.4, e.r + o.r * 0.2) } : e); }
+  return f.ev = [...at.values()].sort((x, y) => x.t - y.t);
+}
+// the pulse of a stretch: the step after which hits keep coming back
+function pulseOf(E, per) {
+  let best = 0, bs = 0; const T = E.map(e => e.t); if (T.length < 6) return 0;
+  for (let p = 170; p <= 720; p += 4) { let s = 0, w = 0; for (let i = 0; i < T.length; i++) for (let j = i + 1; j < T.length && T[j] - T[i] < p * 4.5; j++) { const q = (T[j] - T[i]) / p, d = Math.abs(q - Math.round(q)) * p; if (Math.round(q) > 0) { const z = E[i].r * E[j].r; s += z * (d < 26 ? 1 : 0); w += z; } } const v = (w ? s / w : 0) / Math.min(1, 52 / p * 1.0) * Math.exp(-Math.pow(Math.log(p / 400), 2) * 0.8); if (v > bs) { bs = v; best = p; } }
+  return best;
+}
+function fill(notes, d, f) {
+  const [hole, step, close] = FILL[d], E = eventsOf(f); if (!E.length) return notes; const last = f.dur - 1300, out = notes.slice(), ends = [[1500, 1500]]; for (const n of notes) ends.push([n[0], n[0] + n[2]]); ends.push([last + step, last + step]); let far = ends[0][1];
+  for (let i = 1; i < ends.length; i++) {
+    const from = far, to = ends[i][0]; far = Math.max(far, ends[i][1]); if (to - from < hole) continue;
+    // long holes are done in pieces of about ten seconds, each with its own pulse
+    const all = E.filter(e => e.t > from + step * 0.8 && e.t < to - step * 0.8 && e.r > 0.28 && f.E[e.k][4] > 0.028); if (all.length < 3) continue; let prev = null;
+    for (let a = all[0].t; a < to; a += 10000) {
+      const Q = all.filter(e => e.t >= a && e.t < a + 10000 && (!prev || e.t - prev.t >= close)); if (!Q.length) continue; const pu = pulseOf(all.filter(e => e.t > a - 3000 && e.t < a + 13000), f.per);
+      // best chain: clear hits, about as many as the level wants, stepping with the pulse
+      const S = Q.map(() => 0), B = Q.map(() => -1); let top = 0;
+      const go = (dt, r, x0, y0) => { let c = r * 1.15 - 0.25 + (y0.g || 0); const x = dt / step; c -= x < 1 ? (1 - x) * 0.7 : Math.min(3, x - 1) * 0.55; if (y0.s >= 0 && x0.s >= 0) { const q = y0.s - x0.s; c += q % 4 === 0 ? 0.25 : q % 2 === 0 ? 0.15 : -0.2; } else if (pu) { const q = dt / pu, e = Math.abs(q - Math.round(q)) * pu; c += e < 32 ? 0.45 : e < 60 ? 0 : -0.35; } return c; };
+      Q.forEach((e, j) => { S[j] = prev ? go(e.t - prev.t, e.r, prev, e) : e.r; for (let m = j - 1; m >= 0; m--) { const dt = e.t - Q[m].t; if (dt < close) continue; if (dt > 5000) break; const c = S[m] + go(dt, e.r, Q[m], e); if (c > S[j]) { S[j] = c; B[j] = m; } } if (S[j] >= S[top]) top = j; });
+      const got = []; for (let j = top; j >= 0; j = B[j]) got.push(Q[j]); got.reverse(); for (const e of got) { e.p = prev; out.push([Math.round(e.t), -1, 0, 0, e]); prev = e; }
+    }
+  }
+  if (out.length === notes.length) return notes; out.sort((x, y) => x[0] - y[0]);
+  // lanes: up and down with the tune, never the same one twice in a row; a note that rings on alone is held
+  let l = 1, l2 = -1, held = 0; const res = []; out.forEach((n, i) => {
+    if (n.length < 5) { if (n[1] !== l) l2 = l; l = n[1]; held++; res.push(n); return; }
+    const e = n[4], p = out[i - 1], q = out[i + 1], pa = p && p[4] ? f.pitch[p[4].k] : 0, pb = f.pitch[e.k], dir = pa && pb && Math.abs(pa - pb) > 0.5 ? Math.sign(pb - pa) : 0, no = new Set([l]); if (q && q.length < 5 && q[0] - n[0] < 500) no.add(q[1]); if (p && out[i - 2] && out[i - 2][0] === p[0]) no.add(out[i - 2][1]);
+    let o = [0, 1, 2].filter(v => !no.has(v)); if (!o.length) o = [0, 1, 2].filter(v => v !== l); o.sort((x, y) => { const c = v => (dir && Math.sign(v - l) === dir ? -1 : 0) + (v === l2 ? 0.45 : 0) + rnd(i * 13 + v * 7 + 5) * 0.3; return c(x) - c(y); }); l2 = l; l = o[0];
+    const room = (q ? q[0] : f.dur) - n[0]; let len = 0; if (held++ > 4 && room > 640 && (e.b >= 3) ) { let t = 0; while (t < Math.min(room - 230, 2200) && e.k + 1 < f.n) { let k = e.k; while (k < f.n - 1 && f.t[k] < e.t + t) k++; if (f.E[k][4] < 0.45 * f.E[Math.min(f.n - 1, e.k + 1)][4]) break; t += 60; } if (t > 380) { len = Math.round(t); held = 0; } }
+    res.push([n[0], l, len, 0]);
+  }); return res;
+}
+
 // a song with no steady beat (a voice and a piano, say): follow the lead's own attacks
 function loose(f) {
   const out = { parts: [[0, 0, 0.6]] }, O = f.ons;               // [ms, pitch, ms long, strength]
@@ -201,11 +251,20 @@ function loose(f) {
       const p = pick[i - 1]; if (p) { const dp = o[1] && p[1] ? Math.sign(o[1] - p[1]) : 0; let q = Math.max(0, Math.min(2, l + dp)); if (q === l && dp) q = l === 1 ? 1 + dp : 1; if (!dp && ++run > 2) { q = (l + 1) % 3; run = 0; } l = q; }
       const room = (pick[i + 1] ? pick[i + 1][0] : f.dur) - o[0], len = o[2] > 550 && room > 900 ? Math.round(Math.min(o[2], room - 350, 2600)) : 0; N.push([Math.round(o[0]), l, len, 0]);
     });
-    out[d] = N.filter(n => n[0] > 1900 && n[0] < f.dur - 1300);
+    out[d] = fill(N.filter(n => n[0] > 1900 && n[0] < f.dur - 1300), d, f);
   }
   return out;
 }
-root.TTGroove = { build, prepare, DIFF };
+/* How hard is it to play? 1 to 20, from the notes alone: how fast they come in the
+   busiest stretches, the same thumb twice in a row, doubles and holds. */
+function strain(L) {
+  const T = [], n = L.length; if (n < 2) return 0; let pt = -9999, last = -9999; const lane = [-9999, -9999, -9999];
+  for (let i = 0; i < n; i++) { const [t, l, h] = L[i]; let v; if (t === last) v = 0.55; else { const d = Math.max(80, t - pt); v = 1 + Math.max(0, (260 - d) / 190); pt = t; } const same = t - lane[l]; if (same < 340) v += (340 - same) / 230; if (h) v += 0.35; lane[l] = t; last = t; T.push([t, v]); }
+  const W = []; let a = 0, s = 0; const end = T[n - 1][0]; let b = 0; for (let t = T[0][0]; t < end; t += 1000) { while (b < n && T[b][0] < t + 5000) s += T[b++][1]; while (a < b && T[a][0] < t) s -= T[a++][1]; W.push(s / 5); }
+  W.sort((x, y) => y - x); const k = Math.max(1, Math.round(W.length * 0.25)), top = mean(W.slice(0, k)); return 0.75 * top + 0.25 * mean(W);
+}
+const rate = L => Math.max(1, Math.min(20, Math.round(2.7 * strain(L) - 1.7)));
+root.TTGroove = { build, prepare, DIFF, strain, rate };
 })(typeof window !== 'undefined' ? window : globalThis);
 /* what the phone heard in an added song (analysis.js) -> the input of build() */
 (function (root) {

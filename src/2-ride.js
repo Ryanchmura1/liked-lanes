@@ -44,7 +44,7 @@ class Ride {
   constructor(track, diff, auto) {
     this.track = track; this.diff = diff; this.cfg = DIFF[diff]; this.auto = !!auto; this.shift = 0; this.state = 'loading';
     this.notes = []; this.first = 0; this.score = 0; this.combo = 0; this.maxCombo = 0; this.mult = 1; this.lanes = 3;
-    this.counts = { perfect: 0, great: 0, good: 0, miss: 0 }; this.touch = new Map(); this.sm = null; this.list = Array.from({ length: 40 }, () => ({})); this.tr = { n: 0, notes: this.list, tb0: 0, tb1: 0, tb2: 0, roll: 0, press: [false, false, false], show: 0 }; this.S = { s: 0, beat: 0, energy: 0, track: this.tr }; this.seen = store.get('seen31', { tap: 0, hold: 0 });
+    this.counts = { perfect: 0, great: 0, good: 0, miss: 0 }; this.touch = new Map(); this.sm = null; this.list = Array.from({ length: 72 }, () => ({})); this.tr = { n: 0, notes: this.list, tb0: 0, tb1: 0, tb2: 0, roll: 0, press: [false, false, false], show: 0 }; this.S = { s: 0, beat: 0, energy: 0, track: this.tr }; this.seen = store.get('seen31', { tap: 0, hold: 0 });
   }
   async start() {
     showScreen('game'); stage(true); $('hudR').classList.add('off'); this.paintHud(true);
@@ -67,7 +67,9 @@ class Ride {
     else { const m = this.track.demo ? (DEMO.map || (DEMO.map = TTGroove.build(TTGroove.hear(an, LLAnalysis.gridT, LLAnalysis.beatAt)))) : TTGroove.build(TTGroove.hear(an, LLAnalysis.gridT, LLAnalysis.beatAt)); lv = m[this.diff]; parts = m.parts; per = an.period; ph = an.phase; }
     this.duration = buffer.duration * 1000; this.energy = an.energy || null; this.period = 60000 / per >= 152 ? per * 2 : per; this.phase = ph + this.shift;
     // twelve metres go by every bar, so arches and lamps pass in time
-    const [env, seed] = placeOf(this.track); w.build(env, seed); const p0 = parts.length > 1 ? parts[1][0] : ph; this.v = w.fast * TTWorld.L / (4 * this.period); this.t0 = p0 + this.shift; this.pos = t => (t - this.t0) * this.v;
+    const [env, seed] = placeOf(this.track); w.build(env, seed); $('game').dataset.look = w.look ? 'clean' : 'dots'; $('game').style.setProperty('--tone', w.tone()); const p0 = parts.length > 1 ? parts[1][0] : ph; 
+    // the road and the notes on it move at one speed: as fast as the level wants, and so that a bar is a round number of rooms
+    { const bar = 4 * this.period, want = this.cfg.pace * bar / TTWorld.L, q = [0.5, 0.75, 1, 1.5, 2].sort((a, b) => Math.abs(Math.log(a / want)) - Math.abs(Math.log(b / want)))[0]; this.v = q * TTWorld.L / bar; } w.pace(this.v); this.segs = mc && mc.beats ? mc.beats : [[ph, per]]; this.t0 = p0 + this.shift; this.pos = t => (t - this.t0) * this.v;
     w.setSections(plan(parts, seed, t => this.pos(t + this.shift))); faceOf(this.track);
     this.notes = lv.filter(n => !n[3]).map(([time, lane, len]) => ({ time: time + this.shift, lane, len: len || 0, state: 0 }));
     this.notes.forEach((n, i) => { const m = this.notes[i + 1]; if (m && m.time === n.time && m.lane !== n.lane) n.pair = true; });
@@ -146,17 +148,17 @@ class Ride {
   };
   // fills the same few objects every frame, so there is no litter for the phone to clean up mid-song
   see(now, dt) {
-    const w = this.w, A = this.cfg.approach, list = this.list, tr = this.tr, S = this.S; let hint = '', k = 0;
-    let last = this.first; while (last < this.notes.length && (this.notes[last].time - now) / A <= 1.03) last++;
+    const w = this.w, A = 37 / this.v, list = this.list, tr = this.tr, S = this.S; let hint = '', k = 0;
+    let last = this.first; while (last < this.notes.length && this.notes[last].time - now <= A) last++;
     for (let i = last - 1; i >= this.first && k < list.length; i--) {   // far ones first
-      const n = this.notes[i], u = (n.time - now) / A, e = (n.time + n.len - now) / A; if (n.hit || e < -0.3) continue; const dead = !!(n.missed || n.broke), on = n.state === 1, o = list[k++];
-      o.l = n.lane; o.u = on ? 0 : n.broke ? Math.min(u, -0.02) : u; o.u1 = n.len ? e : -9; o.on = on; o.dead = dead; o.pair = !!n.pair && !dead;
-      if (!dead && u < 0.75 && u > -0.05) { if (n.len && this.seen.hold < 3) hint = 'Hold it until the end'; else if (this.seen.tap < 6) hint = 'Tap when a note fills its ring'; }
+      const n = this.notes[i], u = n.time - now, e = n.time + n.len - now; if (n.hit || e < -330) continue; const dead = !!(n.missed || n.broke), on = n.state === 1, o = list[k++];
+      o.l = n.lane; o.u = on ? 0 : n.broke ? Math.min(u, -20) : u; o.u1 = n.len ? e : -9e9; o.on = on; o.dead = dead; o.pair = !!n.pair && !dead;
+      if (!dead && u < 900 && u > -60) { if (n.len && this.seen.hold < 3) hint = 'Hold it until the end'; else if (this.seen.tap < 6) hint = 'Tap when a note fills its ring'; }
     }
     this.hint(this.auto ? '' : hint); const pr = tr.press; pr[0] = pr[1] = pr[2] = false; this.touch.forEach(T_ => { pr[T_.lane] = true; });
-    const b = ((now - this.phase) / this.period % 1 + 1) % 1, beat = Math.pow(1 - b, 2.4), e = this.energy ? this.energy[Math.max(0, Math.min(this.energy.length - 1, Math.round(now * 0.03)))] || 0 : 0.6, kb = Math.ceil((now - this.phase) / this.period);
+    let sg = this.segs[0]; for (const q of this.segs) if (q[0] + this.shift <= now + 1) sg = q; const ph = sg[0] + this.shift, bp = 60000 / sg[1] >= 152 ? sg[1] * 2 : sg[1], b = ((now - ph) / bp % 1 + 1) % 1, beat = Math.pow(1 - b, 2.4), e = this.energy ? this.energy[Math.max(0, Math.min(this.energy.length - 1, Math.round(now * 0.03)))] || 0 : 0.6, kb = Math.ceil((now - ph) / bp);
     w.fade = Math.min(Math.max(0, Math.min(1, (now + LEAD_IN) / 1100)), Math.max(0, Math.min(1, (this.duration - 200 - now) / 900))); w.sway = settings.shake ? 1 : 0;
-    tr.n = k; tr.tb0 = (this.phase + kb * this.period - now) / A; tr.tb1 = this.period / A; tr.tb2 = ((kb % 4) + 4) % 4; tr.roll = (now / A) % 1000; tr.show = Math.max(0, Math.min(1, (now + LEAD_IN - 500) / 900)) * w.fade; S.s = this.pos(now); S.beat = beat * (0.35 + 0.65 * e); S.energy = e; w.ride(dt, S);
+    tr.n = k; tr.tb0 = ph + kb * bp - now; tr.tb1 = bp; tr.tb2 = ((kb % 4) + 4) % 4; tr.show = Math.max(0, Math.min(1, (now + LEAD_IN - 500) / 900)) * w.fade; S.s = this.pos(now); S.beat = beat * (0.35 + 0.65 * e); S.energy = e; w.ride(dt, S);
   }
 }
 // the little portrait in the status bar is the album cover, boiled down to a few dots

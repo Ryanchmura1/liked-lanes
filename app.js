@@ -24,10 +24,10 @@ if (!store.get('v18', false)) {
   store.set('v18', true);
 }
 const DIFF = {
-  easy:   { approach: 1650, label: 'Easy',   lanes: 3, sub: 'Beats only' },
-  normal: { approach: 1400, label: 'Normal', lanes: 3, sub: 'The groove' },
-  hard:   { approach: 1200, label: 'Hard',   lanes: 3, sub: 'Longer runs' },
-  expert: { approach: 1050, label: 'Expert', lanes: 3, sub: 'Every hit' },
+  easy:   { approach: 1650, pace: 0.0050, label: 'Easy',   lanes: 3, sub: 'Beats only' },
+  normal: { approach: 1400, pace: 0.0058, label: 'Normal', lanes: 3, sub: 'The groove' },
+  hard:   { approach: 1200, pace: 0.0068, label: 'Hard',   lanes: 3, sub: 'Longer runs' },
+  expert: { approach: 1050, pace: 0.0078, label: 'Expert', lanes: 3, sub: 'Every hit' },
 };
 const theme = () => ({ name: 'Midnight', colors: ['#dfe3ff', '#aab4ff', '#7f8cff', '#c4cbff'], ink: '#b8c0ff' });   // the recording screen
 const WIN = { perfect: 55, great: 105, good: 165 };   // ms either side
@@ -140,7 +140,7 @@ async function hostedFor(s) {
 // matches one uses it, also when it was added long ago; every other song gets
 // its map from the same rules, fed by what the phone heard in the file.
 let charts = [];
-const chartsReady = fetch('charts-33.json').then(r => r.ok ? r.json() : null)
+const chartsReady = fetch('charts-34.json').then(r => r.ok ? r.json() : null)
   .then(j => { if (j && j.format === 2) charts = j.songs; }).catch(() => {});
 const chartFor = s => s.demo ? null : charts.find(c => c.id === s.id) || charts.find(c => c.size === s.size) ||
   charts.find(c => norm(c.title) === norm(s.title) && norm(c.artist) === norm(s.artist) && Math.abs(c.dur - s.dur) < 1500) || null;
@@ -225,7 +225,7 @@ async function queueBuild() {
     saveSongs(); build.cur = null; renderTracks(); renderStatus();
     await sleep(60);
   }
-  build.busy = false; renderStatus();
+  build.busy = false; renderStatus(); rateRest();
 }
 function renderStatus() {
   const n = songs.length, ready = songs.filter(s => s.lv === LV).length;
@@ -362,7 +362,7 @@ class Ride {
   constructor(track, diff, auto) {
     this.track = track; this.diff = diff; this.cfg = DIFF[diff]; this.auto = !!auto; this.shift = 0; this.state = 'loading';
     this.notes = []; this.first = 0; this.score = 0; this.combo = 0; this.maxCombo = 0; this.mult = 1; this.lanes = 3;
-    this.counts = { perfect: 0, great: 0, good: 0, miss: 0 }; this.touch = new Map(); this.sm = null; this.list = Array.from({ length: 40 }, () => ({})); this.tr = { n: 0, notes: this.list, tb0: 0, tb1: 0, tb2: 0, roll: 0, press: [false, false, false], show: 0 }; this.S = { s: 0, beat: 0, energy: 0, track: this.tr }; this.seen = store.get('seen31', { tap: 0, hold: 0 });
+    this.counts = { perfect: 0, great: 0, good: 0, miss: 0 }; this.touch = new Map(); this.sm = null; this.list = Array.from({ length: 72 }, () => ({})); this.tr = { n: 0, notes: this.list, tb0: 0, tb1: 0, tb2: 0, roll: 0, press: [false, false, false], show: 0 }; this.S = { s: 0, beat: 0, energy: 0, track: this.tr }; this.seen = store.get('seen31', { tap: 0, hold: 0 });
   }
   async start() {
     showScreen('game'); stage(true); $('hudR').classList.add('off'); this.paintHud(true);
@@ -385,7 +385,9 @@ class Ride {
     else { const m = this.track.demo ? (DEMO.map || (DEMO.map = TTGroove.build(TTGroove.hear(an, LLAnalysis.gridT, LLAnalysis.beatAt)))) : TTGroove.build(TTGroove.hear(an, LLAnalysis.gridT, LLAnalysis.beatAt)); lv = m[this.diff]; parts = m.parts; per = an.period; ph = an.phase; }
     this.duration = buffer.duration * 1000; this.energy = an.energy || null; this.period = 60000 / per >= 152 ? per * 2 : per; this.phase = ph + this.shift;
     // twelve metres go by every bar, so arches and lamps pass in time
-    const [env, seed] = placeOf(this.track); w.build(env, seed); const p0 = parts.length > 1 ? parts[1][0] : ph; this.v = w.fast * TTWorld.L / (4 * this.period); this.t0 = p0 + this.shift; this.pos = t => (t - this.t0) * this.v;
+    const [env, seed] = placeOf(this.track); w.build(env, seed); $('game').dataset.look = w.look ? 'clean' : 'dots'; $('game').style.setProperty('--tone', w.tone()); const p0 = parts.length > 1 ? parts[1][0] : ph; 
+    // the road and the notes on it move at one speed: as fast as the level wants, and so that a bar is a round number of rooms
+    { const bar = 4 * this.period, want = this.cfg.pace * bar / TTWorld.L, q = [0.5, 0.75, 1, 1.5, 2].sort((a, b) => Math.abs(Math.log(a / want)) - Math.abs(Math.log(b / want)))[0]; this.v = q * TTWorld.L / bar; } w.pace(this.v); this.segs = mc && mc.beats ? mc.beats : [[ph, per]]; this.t0 = p0 + this.shift; this.pos = t => (t - this.t0) * this.v;
     w.setSections(plan(parts, seed, t => this.pos(t + this.shift))); faceOf(this.track);
     this.notes = lv.filter(n => !n[3]).map(([time, lane, len]) => ({ time: time + this.shift, lane, len: len || 0, state: 0 }));
     this.notes.forEach((n, i) => { const m = this.notes[i + 1]; if (m && m.time === n.time && m.lane !== n.lane) n.pair = true; });
@@ -464,17 +466,17 @@ class Ride {
   };
   // fills the same few objects every frame, so there is no litter for the phone to clean up mid-song
   see(now, dt) {
-    const w = this.w, A = this.cfg.approach, list = this.list, tr = this.tr, S = this.S; let hint = '', k = 0;
-    let last = this.first; while (last < this.notes.length && (this.notes[last].time - now) / A <= 1.03) last++;
+    const w = this.w, A = 37 / this.v, list = this.list, tr = this.tr, S = this.S; let hint = '', k = 0;
+    let last = this.first; while (last < this.notes.length && this.notes[last].time - now <= A) last++;
     for (let i = last - 1; i >= this.first && k < list.length; i--) {   // far ones first
-      const n = this.notes[i], u = (n.time - now) / A, e = (n.time + n.len - now) / A; if (n.hit || e < -0.3) continue; const dead = !!(n.missed || n.broke), on = n.state === 1, o = list[k++];
-      o.l = n.lane; o.u = on ? 0 : n.broke ? Math.min(u, -0.02) : u; o.u1 = n.len ? e : -9; o.on = on; o.dead = dead; o.pair = !!n.pair && !dead;
-      if (!dead && u < 0.75 && u > -0.05) { if (n.len && this.seen.hold < 3) hint = 'Hold it until the end'; else if (this.seen.tap < 6) hint = 'Tap when a note fills its ring'; }
+      const n = this.notes[i], u = n.time - now, e = n.time + n.len - now; if (n.hit || e < -330) continue; const dead = !!(n.missed || n.broke), on = n.state === 1, o = list[k++];
+      o.l = n.lane; o.u = on ? 0 : n.broke ? Math.min(u, -20) : u; o.u1 = n.len ? e : -9e9; o.on = on; o.dead = dead; o.pair = !!n.pair && !dead;
+      if (!dead && u < 900 && u > -60) { if (n.len && this.seen.hold < 3) hint = 'Hold it until the end'; else if (this.seen.tap < 6) hint = 'Tap when a note fills its ring'; }
     }
     this.hint(this.auto ? '' : hint); const pr = tr.press; pr[0] = pr[1] = pr[2] = false; this.touch.forEach(T_ => { pr[T_.lane] = true; });
-    const b = ((now - this.phase) / this.period % 1 + 1) % 1, beat = Math.pow(1 - b, 2.4), e = this.energy ? this.energy[Math.max(0, Math.min(this.energy.length - 1, Math.round(now * 0.03)))] || 0 : 0.6, kb = Math.ceil((now - this.phase) / this.period);
+    let sg = this.segs[0]; for (const q of this.segs) if (q[0] + this.shift <= now + 1) sg = q; const ph = sg[0] + this.shift, bp = 60000 / sg[1] >= 152 ? sg[1] * 2 : sg[1], b = ((now - ph) / bp % 1 + 1) % 1, beat = Math.pow(1 - b, 2.4), e = this.energy ? this.energy[Math.max(0, Math.min(this.energy.length - 1, Math.round(now * 0.03)))] || 0 : 0.6, kb = Math.ceil((now - ph) / bp);
     w.fade = Math.min(Math.max(0, Math.min(1, (now + LEAD_IN) / 1100)), Math.max(0, Math.min(1, (this.duration - 200 - now) / 900))); w.sway = settings.shake ? 1 : 0;
-    tr.n = k; tr.tb0 = (this.phase + kb * this.period - now) / A; tr.tb1 = this.period / A; tr.tb2 = ((kb % 4) + 4) % 4; tr.roll = (now / A) % 1000; tr.show = Math.max(0, Math.min(1, (now + LEAD_IN - 500) / 900)) * w.fade; S.s = this.pos(now); S.beat = beat * (0.35 + 0.65 * e); S.energy = e; w.ride(dt, S);
+    tr.n = k; tr.tb0 = ph + kb * bp - now; tr.tb1 = bp; tr.tb2 = ((kb % 4) + 4) % 4; tr.show = Math.max(0, Math.min(1, (now + LEAD_IN - 500) / 900)) * w.fade; S.s = this.pos(now); S.beat = beat * (0.35 + 0.65 * e); S.energy = e; w.ride(dt, S);
   }
 }
 // the little portrait in the status bar is the album cover, boiled down to a few dots
@@ -737,7 +739,7 @@ function showScreen(id) { SCREENS.forEach(s => $(s).classList.toggle('hidden', s
 // the picture behind the menus: one still of the world, no work for the phone while you scroll
 let still = null;
 function paint() {
-  if (!world || (game && game.state !== 'done')) return; const E = TTWorld.ENV, d = new Date().getDate(), q = still || [E[d % E.length], d];
+  if (!world || (game && game.state !== 'done')) return; const E = ['rainbow', 'candy', 'blossom', 'city', 'reef', 'club', 'desert', 'sky', 'stereo', 'fair', 'jungle', 'mall', 'noir', 'hell'], d = new Date().getDate(), q = still || [E[d % E.length], d];
   const c = $('gl'), host = $('back'); c.classList.remove('hidden'); host.appendChild(c); world.resize(); world.fade = 1; world.build(q[0], q[1]); world.setSections([{ s: -1e9, k: q[2] === undefined ? 3 : q[2], e: .8 }]);
   world.ride(0.016, { s: 5 + 12 * 7, beat: .5 }); world.draw();
 }
@@ -770,31 +772,47 @@ async function togglePreview(s) {
 }
 const NOTE = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff66" stroke-width="1.4"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>');
 const cover = (img, s) => { img.src = NOTE; img.className = 'nocover'; if (s.cover) coverOf(s).then(u => { if (u) { img.src = u; img.className = ''; } }); };
-// Expert has new notes since 33, the other three are as they were in 32
+// 34 only added notes where there were none, so earlier scores stay (they are simply easier to beat)
 const okBest = (d, b) => !!b && b.v >= (d === 'expert' ? 33 : 32);
 const bestOf = (best, s) => { let g = null; for (const d of ['easy', 'normal', 'hard', 'expert']) { const b = best[s.id + '|' + d]; if (okBest(d, b)) g = { d, ...b }; } return g; };
+// how hard each level of a song is, 1 to 20, from its notes. Ready for Ryan's songs; worked out once for others
+const LEVELS = ['easy', 'normal', 'hard', 'expert'], RV = 34, HARDNESS = [[4, 'Chill', '#7fd8a4'], [8, 'Steady', '#f2d35c'], [12, 'Tough', '#ff9f43'], [16, 'Wild', '#ff6246'], [20, 'Brutal', '#e84aa8']], bandOf = n => HARDNESS.find(b => n <= b[0]);
+const rated = new Map();
+function ratesOf(s) {
+  if (rated.has(s.id)) return rated.get(s.id); const c = !s.demo && chartFor(s); let r = null;
+  if (c) r = LEVELS.map(d => TTGroove.rate(unpackChart(c.levels[d]))); else if (s.rate && s.rate[0] === RV) r = s.rate.slice(1);
+  if (r) rated.set(s.id, r); return r;
+}
+let rating = false;
+async function rateRest() {
+  if (rating) return; rating = true; let n = 0;
+  try { for (const s of [...songs]) { if (s.lv !== LV || ratesOf(s) || (game && game.state !== 'done')) continue; const an = await idb.get('l:' + s.id); if (!an) continue; await new Promise(ok => setTimeout(ok, 30)); const m = TTGroove.build(TTGroove.hear(an, LLAnalysis.gridT, LLAnalysis.beatAt)); s.rate = [RV, ...LEVELS.map(d => TTGroove.rate(m[d]))]; n++; } } catch (e) { console.warn(e); }
+  rating = false; if (n) { saveSongs(); if (!$('library').classList.contains('hidden')) renderTracks(); if (sheetSong && !$('sheet').classList.contains('hidden')) openSheet(sheetSong); }
+}
 function trackRow(s, best) {
   const li = document.createElement('li'), b = document.createElement('button'); b.className = 'row'; const img = document.createElement('img'); img.alt = ''; img.loading = 'lazy'; cover(img, s);
   const t = document.createElement('span'); t.className = 't'; const n = document.createElement('b'); n.textContent = s.title; const a = document.createElement('i'); a.textContent = s.artist; t.append(n, a); b.append(img, t); const r = document.createElement('span'); r.className = 'r';
   if (editing) { r.className += ' rm'; r.textContent = 'Remove'; b.setAttribute('aria-label', 'Remove ' + s.title); b.onclick = () => removeSong(s.id); }
   else if (s.lv !== LV) { li.className = 'locked'; r.textContent = s.err ? 'Can\'t read' : build.cur === s.id ? 'Listening' : 'In line'; b.disabled = true; }
   else if (picking) { r.textContent = 'Record'; b.onclick = () => { picking = false; record(s); }; }
-  else { const g = bestOf(best, s); if (g) { r.innerHTML = '<em></em><small></small>'; r.firstChild.textContent = g.grade; r.lastChild.textContent = DIFF[g.d].label; } else r.textContent = s.bpm ? s.bpm + ' BPM' : ''; b.onclick = () => openSheet(s); b.setAttribute('aria-label', `${s.title}, ${s.artist}`); }
+  else { const g = bestOf(best, s), q = ratesOf(s); if (g) { a.textContent = ''; const e = document.createElement('u'); e.textContent = g.grade + ' on ' + DIFF[g.d].label; a.append(e, s.artist); } if (q) { const v = q[LEVELS.indexOf(diff)], w = bandOf(v); r.innerHTML = '<em></em><small></small>'; r.firstChild.textContent = v; r.firstChild.style.color = w[2]; r.lastChild.textContent = w[1]; } else r.textContent = s.bpm ? s.bpm + ' BPM' : ''; b.onclick = () => openSheet(s); b.setAttribute('aria-label', `${s.title}, ${s.artist}`); }
   b.append(r); li.append(b); return li;
 }
+const levelOf = s => { const q = ratesOf(s); return q ? q[LEVELS.indexOf(diff)] : 99; };
 function renderTracks() {
+  $('levelSeg').classList.toggle('hidden', !songs.length); document.querySelectorAll('#levelSeg button').forEach(b => { b.classList.toggle('on', b.dataset.d === diff); b.setAttribute('aria-checked', b.dataset.d === diff); });
   const ul = $('tracks'), best = store.get('best', {}), q = norm(query), list = songs.filter(s => !q || norm(s.title + ' ' + s.artist + ' ' + s.album).includes(q)); ul.textContent = '';
   if (q && !list.length) { const li = document.createElement('li'); li.className = 'sec'; li.textContent = 'No songs match'; ul.append(li); }
-  const sorted = groupBy === 'artist' ? [...list].sort((x, y) => x.artist.localeCompare(y.artist) || x.title.localeCompare(y.title)) : groupBy === 'tempo' ? [...list].sort((x, y) => (x.bpm || 999) - (y.bpm || 999)) : list;
-  const groupFn = groupBy === 'artist' ? artistKey : groupBy === 'tempo' ? tempoOf : null; let last = null;
+  const sorted = groupBy === 'artist' ? [...list].sort((x, y) => x.artist.localeCompare(y.artist) || x.title.localeCompare(y.title)) : groupBy === 'tempo' ? [...list].sort((x, y) => (x.bpm || 999) - (y.bpm || 999)) : groupBy === 'hard' ? [...list].sort((x, y) => levelOf(x) - levelOf(y)) : list;
+  const groupFn = groupBy === 'artist' ? artistKey : groupBy === 'tempo' ? tempoOf : groupBy === 'hard' ? (s => { const v = levelOf(s); return v > 20 ? 'Not rated yet' : bandOf(v)[1]; }) : null; let last = null;
   for (const s of sorted) { if (groupFn) { const k = groupFn(s); if (k !== last) { last = k; const h = document.createElement('li'); h.className = 'sec'; h.textContent = k; ul.append(h); } } ul.append(trackRow(s, best)); }
   renderStatus(); renderSegs();
 }
 
 function openSheet(s) {
   sheetSong = s; cover($('shCover'), s); $('shT').textContent = s.title; $('shA').textContent = s.artist + (s.dur ? ' · ' + fmtT(s.dur) : ''); $('shPrev').classList.toggle('hidden', !!s.demo);
-  const best = store.get('best', {}), box = $('shD'); box.textContent = '';
-  for (const d of ['easy', 'normal', 'hard', 'expert']) { const b = document.createElement('button'), r = best[s.id + '|' + d], ok = okBest(d, r); b.className = 'dif' + (d === diff ? ' on' : ''); const n = document.createElement('b'), i = document.createElement('i'); n.textContent = DIFF[d].label; i.textContent = ok ? r.grade + ' · ' + r.score.toLocaleString() : DIFF[d].sub; b.append(n, i); b.onclick = () => play(s, d); box.append(b); }
+  const best = store.get('best', {}), box = $('shD'), rt = ratesOf(s); box.textContent = '';
+  for (const d of ['easy', 'normal', 'hard', 'expert']) { const b = document.createElement('button'), r = best[s.id + '|' + d], ok = okBest(d, r); b.className = 'dif' + (d === diff ? ' on' : ''); const n = document.createElement('b'), i = document.createElement('i'); n.textContent = DIFF[d].label; i.textContent = ok ? r.grade + ' · ' + r.score.toLocaleString() : DIFF[d].sub; b.append(n, i); if (rt) { const v = rt[LEVELS.indexOf(d)], w = bandOf(v), m = document.createElement('span'); m.className = 'hard'; m.style.setProperty('--c', d === diff ? '#140500' : w[2]); m.style.setProperty('--v', v / 20); m.innerHTML = '<em></em><small></small><s></s>'; m.children[0].textContent = v; m.children[1].textContent = w[1]; b.append(m); b.setAttribute('aria-label', `${DIFF[d].label}, difficulty ${v} of 20, ${w[1]}`); } b.onclick = () => play(s, d); box.append(b); }
   $('sheet').classList.remove('hidden');
 }
 const closeSheet = () => { stopPreview(); $('sheet').classList.add('hidden'); };
@@ -815,7 +833,7 @@ function showResults(gm) {
   const st = [['Score', gm.score.toLocaleString()], ['Perfect', Math.round(100 * c.perfect / judged) + '%'], ['Best streak', gm.maxCombo], ['Missed', c.miss]], box = $('resStats'); box.textContent = '';
   for (const [k, v] of st) { const d = document.createElement('div'), b = document.createElement('b'), s = document.createElement('span'); b.textContent = v; s.textContent = k; d.append(b, s); box.append(d); }
   const best = store.get('best', {}), key = gm.track.id + '|' + gm.diff, prev = okBest(gm.diff, best[key]) ? best[key] : null; let line = '';
-  if (cut) line = 'Play to the end to save a score.'; else if (!gm.score) line = 'No notes hit.'; else if (!prev || gm.score > prev.score) { best[key] = { score: gm.score, grade, v: 33 }; store.set('best', best); line = prev ? 'New best. It was ' + prev.score.toLocaleString() + '.' : 'First score on this level.'; } else line = 'Best: ' + prev.score.toLocaleString() + ' (' + prev.grade + ')';
+  if (cut) line = 'Play to the end to save a score.'; else if (!gm.score) line = 'No notes hit.'; else if (!prev || gm.score > prev.score) { best[key] = { score: gm.score, grade, v: 34 }; store.set('best', best); line = prev ? 'New best. It was ' + prev.score.toLocaleString() + '.' : 'First score on this level.'; } else line = 'Best: ' + prev.score.toLocaleString() + ' (' + prev.grade + ')';
   $('resBest').textContent = line; const sec = world && world.cur; if (sec) still = [world.env, world.seed, sec.k | 0]; game = null; showScreen('results');
 }
 
@@ -832,6 +850,7 @@ addEventListener('drop', async e => {
   const items = [...(e.dataTransfer.items || [])]; if (items.length && items[0].webkitGetAsEntry) for (const it of items) await walk(it.webkitGetAsEntry()); else out.push(...e.dataTransfer.files); addFiles(out.filter(Boolean));
 });
 $('demoBtn').onclick = $('demoBtn2').onclick = () => openSheet(DEMO);
+$('levelSeg').onclick = e => { const d = e.target.dataset && e.target.dataset.d; if (!d) return; diff = d; store.set('diff', d); renderTracks(); };
 $('groupSeg').onclick = e => { const g = e.target.dataset && e.target.dataset.g; if (!g) return; groupBy = g; store.set('groupBy2', g); renderTracks(); };
 $('editBtn').onclick = () => { if (picking) picking = false; else editing = !editing; renderTracks(); };
 $('search').addEventListener('input', e => { query = e.target.value; renderTracks(); });
@@ -858,7 +877,7 @@ showOffset();
 
 // Pick up new versions by itself: Safari and home-screen apps can hold on to
 // an old page, so compare with version.json and reload onto a fresh URL.
-const VERSION = 33;
+const VERSION = 34;
 async function checkVersion() {
   // also inside Slop Arcade, where the phone often resumes the old page instead of loading it again
   if ((EMBED && window.top !== window) || build.busy || (game && game.state !== 'done')) return;
@@ -870,8 +889,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) chec
 if (!('webkitdirectory' in document.createElement('input')) || /iPhone|iPad|iPod/.test(navigator.userAgent)) $('folderBtn').classList.add('hidden');
 $('isPhone').classList.toggle('hidden', !/iPhone|iPad|iPod|Android/.test(navigator.userAgent));
 $('isComputer').classList.toggle('hidden', /iPhone|iPad|iPod|Android/.test(navigator.userAgent));
-showScreen('library'); renderTracks(); queueBuild(); setTimeout(getWorld, 60);
+showScreen('library'); renderTracks(); queueBuild(); setTimeout(getWorld, 60); chartsReady.then(() => { rated.clear(); if (!$('library').classList.contains('hidden')) renderTracks(); setTimeout(rateRest, 400); });
 
 // a small hook for automated tests
-window.__ll = { plan, unpackChart, get charts() { return charts; }, LV, VERSION, idb, store, packLevel, readID3, fromName, addFiles, get songs() { return songs; }, get game() { return game; }, get world() { return world; }, play, chartFor, chartShift, record, takeCode, openTake, openSheet, showResults, paint, quit, DEMO, Ride, startGame, stageHome, set still(v) { still = v; } };
+window.__ll = { plan, unpackChart, get charts() { return charts; }, LV, VERSION, idb, store, packLevel, readID3, fromName, addFiles, get songs() { return songs; }, get game() { return game; }, get world() { return world; }, play, chartFor, chartShift, record, takeCode, openTake, openSheet, showResults, paint, quit, DEMO, Ride, startGame, stageHome, ratesOf, rateRest, set still(v) { still = v; } };
 })();
