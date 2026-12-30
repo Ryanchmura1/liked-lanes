@@ -55,10 +55,10 @@ class Ride {
       const c = audioCtx(); snd.make(c);
       const [ww, pack] = await Promise.all([getWorld(), (async () => {
         if (this.track.demo) { await renderDemo(); return [DEMO.clipBuffer, DEMO.an || (DEMO.an = LLAnalysis.analyze(DEMO.clipBuffer))]; }
-        const [blob, lvl] = await Promise.all([idb.get('a:' + this.track.id), idb.get('l:' + this.track.id)]); if (!blob || !lvl) throw new Error('missing');
+        const [blob, lvl] = await Promise.all([audioOf(this.track), beatsOf(this.track)]); if (!blob || !lvl) throw new Error('missing');
         const bytes = await blob.arrayBuffer(); return [await new Promise((ok, no) => { const p = c.decodeAudioData(bytes, ok, no); if (p && p.then) p.then(ok, no); }), lvl];
       })()]); w = ww; [buffer, an] = pack;
-    } catch (e) { $('loading').classList.add('hidden'); if (this.state === 'done') return; await dialog('Couldn\'t load this song', 'Try adding the file again.'); return quit(); }
+    } catch (e) { $('loading').classList.add('hidden'); if (this.state === 'done') return; await dialog('Couldn\'t load this song', this.track.own ? 'It downloads the first time you play it, so you need to be online once.' : 'Try adding the file again.'); return quit(); }
     if (this.state === 'done') return;
     if (!w) { $('loading').classList.add('hidden'); await dialog('3D is not available here', 'This phone or browser can\'t draw the game (it needs WebGL 2). Try updating iOS or Chrome.'); return quit(); }
     this.w = w; w.resize(); await chartsReady; if (this.state === 'done') return;
@@ -67,10 +67,10 @@ class Ride {
     else { const m = this.track.demo ? (DEMO.map || (DEMO.map = TTGroove.build(TTGroove.hear(an, LLAnalysis.gridT, LLAnalysis.beatAt)))) : TTGroove.build(TTGroove.hear(an, LLAnalysis.gridT, LLAnalysis.beatAt)); lv = m[this.diff]; parts = m.parts; per = an.period; ph = an.phase; }
     this.duration = buffer.duration * 1000; this.energy = an.energy || null; this.period = 60000 / per >= 152 ? per * 2 : per; this.phase = ph + this.shift;
     // twelve metres go by every bar, so arches and lamps pass in time
-    const [env, seed] = placeOf(this.track); w.build(env, seed); $('game').dataset.look = w.look ? 'clean' : 'dots'; $('game').style.setProperty('--tone', w.tone()); const p0 = parts.length > 1 ? parts[1][0] : ph; 
+    const [env, seed] = placeOf(this.track); w.build(env, seed); const p0 = parts.length > 1 ? parts[1][0] : ph; 
     // the road and the notes on it move at one speed: as fast as the level wants, and so that a bar is a round number of rooms
     { const bar = 4 * this.period, want = this.cfg.pace * bar / TTWorld.L, q = [0.5, 0.75, 1, 1.5, 2].sort((a, b) => Math.abs(Math.log(a / want)) - Math.abs(Math.log(b / want)))[0]; this.v = q * TTWorld.L / bar; } w.pace(this.v); this.segs = mc && mc.beats ? mc.beats : [[ph, per]]; this.t0 = p0 + this.shift; this.pos = t => (t - this.t0) * this.v;
-    w.setSections(plan(parts, seed, t => this.pos(t + this.shift))); faceOf(this.track);
+    w.setSections(plan(parts, seed, t => this.pos(t + this.shift)));
     this.notes = lv.filter(n => !n[3]).map(([time, lane, len]) => ({ time: time + this.shift, lane, len: len || 0, state: 0 }));
     this.notes.forEach((n, i) => { const m = this.notes[i + 1]; if (m && m.time === n.time && m.lane !== n.lane) n.pair = true; });
     this.total = this.notes.length; w.fade = 0; w.hurt = 0; w.press = [0, 0, 0]; w.fl = [0, 0, 0]; this.lastPerf = performance.now();
@@ -112,13 +112,13 @@ class Ride {
     this.counts[j]++; this.combo++; this.maxCombo = Math.max(this.maxCombo, this.combo); this.mult = Math.min(4, 1 + Math.floor(this.combo / 10)); this.score += PTS[j] * this.mult;
     this.say(j === 'perfect' ? 'PERFECT' : err < 0 ? 'EARLY' : 'LATE', j === 'perfect' ? 'top' : 'mid'); if (this.seen.tap < 12) this.seen.tap++;
   }
-  lose() { this.combo = 0; this.mult = 1; faceSay('bad'); }
+  lose() { this.combo = 0; this.mult = 1; }
   say(text, cls) { const e = $('call'); if (this.sayT !== text) { this.sayT = text; e.textContent = text; } this.sayN = !this.sayN; e.className = 'c-' + cls + (this.sayN ? ' again' : ''); }
   hint(t) { if (this.hintT === t) return; this.hintT = t; const e = $('hint'); e.textContent = t || ''; e.classList.toggle('on', !!t); }
   paintHud(all) {
     if (all || this.score !== this._s) { this._s = this.score; $('score').textContent = this.score.toLocaleString(); }
-    if (all || this.combo !== this._c) { this._c = this.combo; $('combo').textContent = this.combo; }
-    if (all || this.mult !== this._m) { this._m = this.mult; $('mult').textContent = '×' + this.mult; $('mult').classList.toggle('hot', this.mult > 1); if (this.mult > 1) faceSay('good'); }
+    if (all || this.combo !== this._c) { this._c = this.combo; $('combo').textContent = this.combo; $('multRing').style.strokeDashoffset = this.combo >= 30 ? 0 : 100 - this.combo % 10 * 10; }
+    if (all || this.mult !== this._m) { this._m = this.mult; $('mult').textContent = '×' + this.mult; $('mult').parentNode.classList.toggle('full', this.mult > 3); }
   }
   // ---- clock ----
   async pause() { if (this.state !== 'play') return; this.state = 'paused'; for (const id of [...this.touch.keys()]) this.touch.delete(id); await this.clock.pause(); cancelAnimationFrame(this.raf); $('pauseMenu').classList.remove('hidden'); }
@@ -161,6 +161,3 @@ class Ride {
     tr.n = k; tr.tb0 = ph + kb * bp - now; tr.tb1 = bp; tr.tb2 = ((kb % 4) + 4) % 4; tr.show = Math.max(0, Math.min(1, (now + LEAD_IN - 500) / 900)) * w.fade; S.s = this.pos(now); S.beat = beat * (0.35 + 0.65 * e); S.energy = e; w.ride(dt, S);
   }
 }
-// the little portrait in the status bar is the album cover, boiled down to a few dots
-function faceOf(s) { const c = $('face'), x = c.getContext('2d'); x.fillStyle = '#2a2622'; x.fillRect(0, 0, 24, 24); coverOf(s).then(async u => { if (!u) return; const im = new Image(); im.src = u; await im.decode(); x.drawImage(im, 0, 0, 24, 24); }).catch(() => {}); }
-let faceT = 0; function faceSay(k) { const c = $('face'); c.className = k; clearTimeout(faceT); faceT = setTimeout(() => { c.className = ''; }, 260); }

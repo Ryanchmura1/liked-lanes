@@ -1,0 +1,1 @@
+cd /root/w/bin; K=${1:-0,1,2,3}; (node envs4.mjs 8971 390x844 p $K candy beach reef rainbow toys farm club & node envs4.mjs 8972 390x844 p $K clock sky fair noir ice desert mall blossom & node envs4.mjs 8973 390x844 p $K jungle orbit city metro sewer church hell & node envs4.mjs 8974 390x844 p $K base crypt meat grid manor palace stereo & wait) 2>&1 | grep -v Worker

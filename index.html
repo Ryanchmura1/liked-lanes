@@ -3,165 +3,124 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Liked Lanes</title>
-<meta name="description" content="A thumb-tapping rhythm game whose levels are built from your own music files.">
+<title>TapTap My Music</title>
+<meta name="description" content="A three-lane tapping game built from your own music files.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Liked Lanes">
-<meta name="theme-color" content="#0b0820">
-<link rel="manifest" href="manifest.json">
-<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-title" content="TapTap My Music">
+<meta name="theme-color" content="#000000">
 <link rel="icon" href="icon-192.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Inter:wght@400;600&family=VT323&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=22">
+<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icons/icon-180.png">
+<link rel="preload" href="art/f/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style-35.css">
 </head>
 <body>
-<div id="bg"></div>
+<div id="back" aria-hidden="true"></div>
 
-<!-- Library: your songs -->
+<!-- your songs -->
 <section id="library" class="screen hidden">
-  <header class="libhead">
-    <h1 class="logo small-logo">Liked Lanes</h1>
-    <button id="gearBtn" class="icon" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
-    <div id="libTools" class="hidden">
-      <div class="searchrow">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input id="search" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" placeholder="Search your songs" aria-label="Search your songs">
-      </div>
-      <div class="toolrow">
-        <div class="seg" id="groupSeg" role="radiogroup" aria-label="Sort songs by">
-          <button data-g="recent">Recent</button>
-          <button data-g="artist">Artist</button>
-          <button data-g="tempo">Tempo</button>
-        </div>
-        <button id="addBtn" class="icon addicon" aria-label="Add songs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke-width="2.4"/></svg></button>
-      </div>
+  <div class="col">
+    <header class="top">
+      <h1>TapTap <span>My Music</span></h1>
+      <button id="gearBtn" class="icon" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></svg></button>
+    </header>
+    <div id="libTools" class="tools hidden">
+      <label class="find"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="search" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" placeholder="Find a song" aria-label="Find a song"></label>
+      <button id="addBtn" class="add">Add songs</button>
+      <div class="lev" id="levelSeg" role="radiogroup" aria-label="Show the difficulty for"><button data-d="easy" role="radio">Easy</button><button data-d="normal" role="radio">Normal</button><button data-d="hard" role="radio">Hard</button><button data-d="expert" role="radio">Expert</button></div>
+      <div class="seg" id="groupSeg" role="radiogroup" aria-label="Sort songs by"><button data-g="recent" role="radio">Recent</button><button data-g="artist" role="radio">Artist</button><button data-g="hard" role="radio">Difficulty</button><button data-g="tempo" role="radio">Tempo</button></div>
     </div>
-  </header>
-  <p class="small pad readynote hidden" id="readyNote"></p>
-
-  <div id="recCard" class="wrap hidden" style="padding-top:0;padding-bottom:0">
-    <div class="card" style="margin:6px 0 14px">
-      <h2 style="font-size:18px;margin:0 0 6px">Write the track yourself</h2>
-      <p class="small" style="margin:0">The song plays with no notes. Tap the lanes the way it should feel, and hold for long notes. Your take saves when the song ends.</p>
-      <button id="recBtn" class="primary wide">Record</button>
-      <button id="recOther" class="ghost wide">Record another song</button>
+    <div class="bar"><p id="libStatus" class="status"></p><button id="allBtn" class="txt hidden">Select all</button><button id="editBtn" class="txt">Select</button></div>
+    <div class="prepbar hidden" id="prepBar"><i></i></div>
+    <div id="empty" class="hidden">
+      <h2>Tap along to your own songs</h2>
+      <p>Pick music files. Each one becomes a level: the notes follow its beat, and every song gets its own place to ride through. It all happens on this device and your music never leaves it.</p>
+      <button id="addBtn2" class="go">Add songs</button>
+      <button id="folderBtn" class="line">Add a whole folder</button>
+      <button id="demoBtn" class="line">Try the demo song</button>
+      <p id="isPhone" class="fine">On iPhone, AirDrop the songs or put them in iCloud Drive. Then tap Add songs, open the folder, tap Select, Select All, Open.</p>
+      <p id="isComputer" class="fine">You can also drag songs or a folder onto this window.</p>
     </div>
+    <ul id="tracks" class="list"></ul>
+    <button id="demoBtn2" class="line">Demo song</button>
   </div>
-
-  <div id="empty" class="wrap hidden">
-    <div class="card hero">
-      <div class="heroicon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></div>
-      <h2>Add your songs</h2>
-      <p class="small">Pick music files (MP3, M4A, WAV). Each song becomes a level built from the real audio, silently, right on this device. Your music never leaves it.</p>
-      <button id="addBtn2" class="primary wide">Add songs</button>
-      <button id="folderBtn" class="ghost wide">Add a whole folder</button>
-      <ol id="isPhone" class="steps small">
-        <li>On your Mac, AirDrop the songs to this iPhone, or drop the folder into iCloud Drive.</li>
-        <li>Tap <b>Add songs</b>, open the folder in Files, tap <b>Select</b>, then <b>Select All</b>, then <b>Open</b>.</li>
-      </ol>
-      <p id="isComputer" class="small">Or drag songs or a folder onto this window.</p>
-    </div>
-    <button id="demoBtn" class="ghost wide">Try the built-in demo song</button>
-  </div>
-
-  <p class="small pad" id="libStatus"></p>
-  <div class="prepbar hidden" id="prepBar"><i></i></div>
-  <ul id="tracks" class="tracklist"></ul>
-  <div class="libfoot">
-    <button id="editBtn" class="ghost wide">Edit</button>
-    <button id="demoBtn2" class="ghost wide">Play the demo song</button>
-  </div>
-  <input id="fileIn" class="hiddenfile" type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.aif,.aiff" multiple>
-  <input id="folderIn" class="hiddenfile" type="file" webkitdirectory multiple>
-  <div class="dropzone"><div>Drop songs to add them</div></div>
+  <div id="pickBar" class="hidden"><button id="delBtn" class="go">Delete</button></div>
+  <input id="fileIn" class="off" type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.aif,.aiff" multiple tabindex="-1" aria-label="Song files">
+  <input id="folderIn" class="off" type="file" webkitdirectory multiple tabindex="-1" aria-label="Song folder">
+  <div class="dropzone">Drop songs to add them</div>
 </section>
 
-<!-- Game -->
-<section id="game" class="screen hidden">
-  <canvas id="cv"></canvas>
-  <div class="hud">
-    <div><div id="score">0</div><div id="songTitle" class="small"></div></div>
-    <button id="pauseBtn" class="icon" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12" stroke-width="2.6"/></svg></button>
-  </div>
-  <div id="progress"><i></i></div>
-  <div id="loading" class="overlay hidden">
-    <div class="spinner"></div>
-    <h2 id="loadText">Listening to the song…</h2>
-    <p>Getting the notes ready.</p>
-  </div>
-  <div id="pauseMenu" class="overlay dim hidden">
-    <h2>Paused</h2>
-    <button id="resumeBtn" class="primary">Resume</button>
-    <button id="back10Btn" class="ghost hidden">Redo the last 10 seconds</button>
-    <button id="restartBtn" class="ghost">Restart</button>
-    <button id="finishBtn" class="ghost">End song and see score</button>
-    <button id="quitBtn" class="ghost">Quit to songs</button>
-  </div>
-</section>
-
-<!-- Settings -->
-<section id="settings" class="screen hidden">
-  <div class="wrap">
-    <div class="toprow"><h2>Settings</h2><button id="settingsDone" class="primary small-btn">Done</button></div>
-    <h3>Style</h3>
-    <div id="skinPick" class="skinpick"></div>
-    <h3>Colour</h3>
-    <div id="themePick" class="themepick"></div>
-    <h3>Timing</h3>
-    <label for="offset">Timing offset: <b id="offsetVal">0 ms</b></label>
-    <input id="offset" type="range" min="-250" max="250" step="5" value="0">
-    <p class="small">Raise it if notes feel early, lower it if they feel late. Bluetooth headphones often need about +150.</p>
-    <label class="check"><input id="hitSounds" type="checkbox"> Tap sounds</label>
-    <h3>Your songs</h3>
-    <p class="small" id="storeNote"></p>
-    <button id="rebuildBtn" class="ghost wide">Rebuild all levels</button>
-    <button id="clearBtn" class="ghost wide">Remove all songs</button>
-  </div>
-</section>
-
-<!-- Results -->
-<section id="results" class="screen hidden">
-  <div class="wrap center">
-    <div id="grade" class="grade">A</div>
-    <h2 id="resTitle"></h2>
-    <p id="resArtist" class="small"></p>
-    <div class="stats" id="resStats"></div>
-    <p id="resBest" class="small"></p>
-    <button id="againBtn" class="primary">Play again</button>
-    <button id="backBtn" class="ghost">Back to songs</button>
-  </div>
-</section>
-
-<!-- A recorded take -->
-<section id="take" class="screen hidden">
-  <div class="wrap center">
-    <h2>Your take is saved</h2>
-    <p id="takeSong" class="small"></p>
-    <p id="takeInfo"></p>
-    <button id="takeCopy" class="primary wide">Copy my take</button>
-    <p id="takeHelp" class="small"></p>
-    <textarea id="takeText" class="hidden" readonly rows="4" style="width:100%;font-size:16px" aria-label="Your take as text"></textarea>
-    <button id="takeWatch" class="ghost wide">Watch it back</button>
-    <button id="takePlay" class="ghost wide">Play it as a level</button>
-    <button id="takeAgain" class="ghost wide">Record it again</button>
-    <button id="takeDone" class="ghost wide">Back to songs</button>
-  </div>
-</section>
-
-<!-- Message dialog -->
-<div id="dialog" class="overlay dim hidden">
+<!-- one song -->
+<div id="sheet" class="over hidden" role="dialog" aria-modal="true" aria-labelledby="shT">
   <div class="card">
-    <h2 id="dlgTitle"></h2>
-    <p id="dlgText"></p>
-    <button id="dlgOk" class="primary">OK</button>
+    <div class="shTop"><button id="shPrev" aria-label="Hear the song"><img id="shCover" alt=""><svg class="p" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg><svg class="s" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10H7z"/></svg></button><div><h2 id="shT"></h2><p id="shA"></p></div><button id="shX" class="icon" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+    <div id="shD" class="difs"></div>
+    <button id="shDel" class="txt">Delete song</button>
   </div>
 </div>
 
-<script src="analysis.js?v=22"></script>
-<script src="render.js?v=22"></script>
-<script src="app.js?v=24"></script>
+<!-- playing -->
+<section id="game" class="screen hidden">
+  <div id="stage"><canvas id="gl"></canvas><canvas id="cv" class="hidden"></canvas></div>
+  <div id="progress"><i></i></div>
+  <div id="hudR" class="off"><div><b id="score">0</b><i>Score</i></div><div class="mu"><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="16"/><circle id="multRing" cx="18" cy="18" r="16" pathLength="100"/></svg><b id="mult">×1</b></div><div><b id="combo">0</b><i>Streak</i></div><button id="pauseBtn" aria-label="Pause"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 2h2v8H3zM7 2h2v8H7z"/></svg></button></div>
+  <div id="call" aria-live="off"></div>
+  <div id="hint"></div>
+  <div id="intro" class="hidden"><b id="introT"></b><span id="introA"></span><i id="introD"></i></div>
+  <div id="loading" class="over hidden"><p id="loadText">Loading</p><div class="load"><i></i></div></div>
+  <div id="pauseMenu" class="over hidden">
+    <div class="card menu">
+      <h2>Paused</h2>
+      <button id="resumeBtn" class="go">Resume</button>
+      <button id="back10Btn" class="line hidden">Redo the last 10 seconds</button>
+      <button id="restartBtn" class="line">Restart</button>
+      <button id="finishBtn" class="line">End the song</button>
+      <button id="quitBtn" class="line">Back to songs</button>
+    </div>
+  </div>
+</section>
+
+<section id="settings" class="screen hidden">
+  <div class="col">
+    <header class="top"><h1>Settings</h1><button id="settingsDone" class="add">Done</button></header>
+    <div class="block"><h3>Timing <b id="offsetVal">0 ms</b></h3><input id="offset" type="range" min="-250" max="250" step="5" aria-label="Timing"><p class="fine">If you keep hearing the beat after a note reaches its ring, raise it. If you hear it before, lower it. Bluetooth headphones often need about +150.</p></div>
+    <div class="block"><label class="tick"><input id="taps" type="checkbox"><span>Tap sounds</span></label><label class="tick"><input id="shake" type="checkbox"><span>Camera sway</span></label></div>
+    <div class="block"><h3>Your songs</h3><p class="fine" id="storeNote"></p><button id="rebuildBtn" class="line">Listen to every song again</button><button id="recBtn" class="line">Record a take</button><button id="ownBtn" class="line">Bring back the built-in songs</button><button id="clearBtn" class="line">Delete all songs</button></div>
+  </div>
+</section>
+
+<section id="results" class="screen hidden">
+  <div class="col res">
+    <p id="resHead"></p>
+    <div id="grade">A</div>
+    <h2 id="resTitle"></h2>
+    <p id="resArtist"></p>
+    <div class="stats" id="resStats"></div>
+    <p id="resBest" class="fine"></p>
+    <button id="againBtn" class="go">Go again</button>
+    <button id="backBtn" class="line">Back to songs</button>
+  </div>
+</section>
+
+<section id="take" class="screen hidden">
+  <div class="col res">
+    <h2>Your take is saved</h2><p id="takeSong"></p><p id="takeInfo" class="fine"></p>
+    <button id="takeCopy" class="go">Copy my take</button><p id="takeHelp" class="fine"></p>
+    <textarea id="takeText" class="hidden" readonly rows="4" aria-label="Your take as text"></textarea>
+    <button id="takeWatch" class="line">Watch it back</button><button id="takePlay" class="line">Play it</button><button id="takeAgain" class="line">Record it again</button><button id="takeDone" class="line">Back to songs</button>
+  </div>
+</section>
+
+<div id="dialog" class="over hidden" role="alertdialog" aria-modal="true" aria-labelledby="dlgTitle"><div class="card menu"><h2 id="dlgTitle"></h2><p id="dlgText"></p><button id="dlgOk" class="go">OK</button><button id="dlgNo" class="line">Cancel</button></div></div>
+<div id="toast" role="status"><span></span><button>Undo</button></div>
+
+<script>window.LL_EMBED = true;</script>
+<script src="analysis-30.js"></script>
+<script src="groove-35.js"></script>
+<script src="render.js"></script>
+<script src="world-35.js"></script>
+<script src="app-35.js"></script>
+<script src="/arcade-home.js"></script><script>if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(function(){});</script>
 </body>
 </html>

@@ -37,13 +37,13 @@ class Game {
       const c = audioCtx();
       if (this.track.demo) { await renderDemo(); buffer = DEMO.clipBuffer; an = DEMO.an || (DEMO.an = LLAnalysis.analyze(buffer)); }
       else {
-        const [blob, lvl] = await Promise.all([idb.get('a:' + this.track.id), idb.get('l:' + this.track.id)]);
+        const [blob, lvl] = await Promise.all([audioOf(this.track), beatsOf(this.track)]);
         if (!blob || !lvl) throw new Error('missing');
         an = lvl;
         const bytes = await blob.arrayBuffer();
         buffer = await new Promise((ok, no) => { const p = c.decodeAudioData(bytes, ok, no); if (p && p.then) p.then(ok, no); });
       }
-    } catch (e) { $('loading').classList.add('hidden'); if (this.state === 'done') return; await dialog('Couldn\'t load this song', 'Try adding the file again.'); return quit(); }
+    } catch (e) { $('loading').classList.add('hidden'); if (this.state === 'done') return; await dialog('Couldn\'t load this song', this.track.own ? 'It downloads the first time you play it, so you need to be online once.' : 'Try adding the file again.'); return quit(); }
     if (this.state === 'done') return;
     this.period = an.period; this.phase = an.phase; this.bpm = an.bpm; this.energy = an.energy || null;
     await chartsReady;

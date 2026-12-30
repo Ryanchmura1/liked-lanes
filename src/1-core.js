@@ -29,7 +29,7 @@ const DIFF = {
   hard:   { approach: 1200, pace: 0.0068, label: 'Hard',   lanes: 3, sub: 'Longer runs' },
   expert: { approach: 1050, pace: 0.0078, label: 'Expert', lanes: 3, sub: 'Every hit' },
 };
-const theme = () => ({ name: 'Midnight', colors: ['#dfe3ff', '#aab4ff', '#7f8cff', '#c4cbff'], ink: '#b8c0ff' });   // the recording screen
+const theme = () => ({ name: 'Midnight', colors: ['#ffffff', '#cccccc', '#999999', '#e0e0e0'], ink: '#d8d8d8' });   // the recording screen
 const WIN = { perfect: 55, great: 105, good: 165 };   // ms either side
 const PTS = { perfect: 300, great: 200, good: 100 };
 const LEAD_IN = 2600;                                  // ms before the song starts
@@ -40,11 +40,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const norm = s => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
 const fmtT = ms => { const s = Math.max(0, Math.round(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 
-function dialog(title, text) {
+// one button, or with "yes" a real question: resolves to true or false
+function dialog(title, text, yes) {
+  $('dlgOk').textContent = yes || 'OK'; $('dlgNo').classList.toggle('hidden', !yes);
   $('dlgTitle').textContent = title;
   $('dlgText').textContent = text;
   $('dialog').classList.remove('hidden');
-  return new Promise(res => { $('dlgOk').onclick = () => { $('dialog').classList.add('hidden'); res(); }; });
+  return new Promise(res => { const end = v => () => { $('dialog').classList.add('hidden'); res(v); }; $('dlgOk').onclick = end(true); $('dlgNo').onclick = end(false); });
 }
 
 // IndexedDB: a: audio file, l: level, c: cover picture. Falls back to memory
@@ -140,10 +142,24 @@ async function hostedFor(s) {
 // matches one uses it, also when it was added long ago; every other song gets
 // its map from the same rules, fed by what the phone heard in the file.
 let charts = [];
-const chartsReady = fetch('charts-34.json').then(r => r.ok ? r.json() : null)
+const chartsReady = fetch('charts-35.json').then(r => r.ok ? r.json() : null)
   .then(j => { if (j && j.format === 2) charts = j.songs; }).catch(() => {});
 const chartFor = s => s.demo ? null : charts.find(c => c.id === s.id) || charts.find(c => c.size === s.size) ||
   charts.find(c => norm(c.title) === norm(s.title) && norm(c.artist) === norm(s.artist) && Math.abs(c.dur - s.dur) < 1500) || null;
+// Songs that come with the game: made for the Slop Arcade games, so they are free
+// to ship. The page only holds their maps; the music is fetched the first time a
+// song is played and kept, like any added song. One that was deleted stays away.
+function addOwn(again) {
+  const had = again ? [] : store.get('own', []); let n = 0;
+  for (const c of charts) if (c.own && !had.includes(c.id) && !byId(c.id)) { songs.push({ id: c.id, own: c.own, title: c.title, artist: c.artist, album: '', genre: '', dur: c.dur, bpm: c.bpm, added: 0, cover: false, lv: LV, file: '', size: 0 }); n++; }
+  store.set('own', [...new Set([...store.get('own', []), ...charts.filter(c => c.own).map(c => c.id)])]); if (n) saveSongs(); return n;
+}
+async function audioOf(s) {
+  let b = await idb.get('a:' + s.id); if (b || !s.own) return b;
+  const r = await fetch(s.own); if (!r.ok) throw new Error('offline'); b = await r.blob(); if (b.size < 1e5) throw new Error('offline');
+  if (byId(s.id)) { try { await idb.set('a:' + s.id, b); s.size = b.size; saveSongs(); } catch {} } return b;
+}
+const beatsOf = async s => { if (!s.own) return idb.get('l:' + s.id); await chartsReady; const c = chartFor(s); return c && { bpm: c.bpm, period: c.period, phase: c.phase, energy: c.energy.map(v => v / 99), onsets: [] }; };
 // Browsers trim the silent start of an MP3 differently (up to ~50 ms). Each
 // chart carries the loudness outline (1 ms steps) of a stretch with sharp
 // attacks; find where this device's decoding has it and return the shift in ms.
@@ -190,18 +206,27 @@ async function addFiles(files) {
   saveSongs(); renderTracks(); queueBuild();
   if (dup && !added) $('libStatus').textContent = 'Those songs are already in your list.';
 }
-async function removeSong(id) {
-  songs = songs.filter(s => s.id !== id); saveSongs();
-  for (const k of ['a:', 'l:', 'c:', 'r:']) await idb.del(k + id);
-  const u = coverURL.get(id); if (u) URL.revokeObjectURL(u); coverURL.delete(id);
-  const best = store.get('best', {}); for (const k of Object.keys(best)) if (k.startsWith(id + '|')) delete best[k]; store.set('best', best);
-  renderTracks();
+/* Deleting: the songs leave the list at once and can come back for a few seconds.
+   The files, levels and scores go when that time is up, or the next time the app opens. */
+const bin = { list: null, timer: 0 };
+function deleteSongs(ids) {
+  const set = new Set(ids); emptyBin(); bin.list = songs.map((s, i) => [i, s]).filter(q => set.has(q[1].id)); if (!bin.list.length) return;
+  songs = songs.filter(s => !set.has(s.id)); store.set('trash', [...new Set([...store.get('trash', []), ...set])]); saveSongs(); renderTracks();
+  const n = bin.list.length; toast(n === 1 ? `Deleted "${bin.list[0][1].title}"` : `Deleted ${n} songs`, undoDelete); bin.timer = setTimeout(emptyBin, 8000);
 }
+function undoDelete() { if (!bin.list) return; clearTimeout(bin.timer); for (const [i, s] of bin.list) if (!songs.some(q => q.id === s.id)) songs.splice(Math.min(i, songs.length), 0, s); bin.list = null; store.set('trash', []); saveSongs(); renderTracks(); queueBuild(); }
+async function emptyBin() {
+  clearTimeout(bin.timer); bin.list = null; const gone = store.get('trash', []).filter(id => !songs.some(s => s.id === id)); if (!gone.length) { store.set('trash', []); return; } toast('');
+  const best = store.get('best', {}); for (const k of Object.keys(best)) if (gone.includes(k.split('|')[0])) delete best[k]; store.set('best', best);
+  for (const id of gone) { if (songs.some(s => s.id === id)) continue; const u = coverURL.get(id); if (u) URL.revokeObjectURL(u); coverURL.delete(id); for (const k of ['a:', 'l:', 'c:', 'r:']) await idb.del(k + id); }
+  store.set('trash', store.get('trash', []).filter(id => !gone.includes(id)));
+}
+function toast(text, undo) { const e = $('toast'); e.classList.toggle('on', !!text); if (!text) return; e.firstChild.textContent = text; e.lastChild.onclick = () => { e.classList.remove('on'); undo(); }; }
 
 // Silent level building: one song at a time, decoded and analyzed here.
 // Nothing is played. Rows stay grey until their level is ready.
 const build = { busy: false, cur: null };
-const needsBuild = s => s.lv !== LV && !s.err;
+const needsBuild = s => s.lv !== LV && !s.err && !s.own;
 async function queueBuild() {
   if (build.busy) return; build.busy = true;
   renderStatus();
@@ -232,8 +257,8 @@ function renderStatus() {
   $('prepBar').classList.toggle('hidden', !build.busy);
   $('prepBar').firstChild.style.width = (n ? ready / n * 100 : 0) + '%';
   $('libStatus').textContent = !n ? '' : build.busy ? `Listening to your songs. ${ready} of ${n} ready` : `${n} song${n === 1 ? '' : 's'}` + (songs.some(s => s.err) ? `, ${songs.filter(s => s.err).length} couldn't be read` : '');
-  $('empty').classList.toggle('hidden', n > 0);
-  for (const id of ['libTools', 'editBtn', 'demoBtn2']) $(id).classList.toggle('hidden', n === 0);
+  $('empty').classList.toggle('hidden', songs.some(s => !s.own)); $('tracks')[n ? 'after' : 'before']($('empty'));
+  for (const id of ['libTools', 'editBtn', 'demoBtn2']) $(id).classList.toggle('hidden', n === 0); $('demoBtn').classList.toggle('hidden', n > 0);
   if (!n && editing) { editing = false; renderSegs(); }
 }
 

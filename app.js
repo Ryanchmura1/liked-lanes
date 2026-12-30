@@ -29,7 +29,7 @@ const DIFF = {
   hard:   { approach: 1200, pace: 0.0068, label: 'Hard',   lanes: 3, sub: 'Longer runs' },
   expert: { approach: 1050, pace: 0.0078, label: 'Expert', lanes: 3, sub: 'Every hit' },
 };
-const theme = () => ({ name: 'Midnight', colors: ['#dfe3ff', '#aab4ff', '#7f8cff', '#c4cbff'], ink: '#b8c0ff' });   // the recording screen
+const theme = () => ({ name: 'Midnight', colors: ['#ffffff', '#cccccc', '#999999', '#e0e0e0'], ink: '#d8d8d8' });   // the recording screen
 const WIN = { perfect: 55, great: 105, good: 165 };   // ms either side
 const PTS = { perfect: 300, great: 200, good: 100 };
 const LEAD_IN = 2600;                                  // ms before the song starts
@@ -40,11 +40,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const norm = s => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
 const fmtT = ms => { const s = Math.max(0, Math.round(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 
-function dialog(title, text) {
+// one button, or with "yes" a real question: resolves to true or false
+function dialog(title, text, yes) {
+  $('dlgOk').textContent = yes || 'OK'; $('dlgNo').classList.toggle('hidden', !yes);
   $('dlgTitle').textContent = title;
   $('dlgText').textContent = text;
   $('dialog').classList.remove('hidden');
-  return new Promise(res => { $('dlgOk').onclick = () => { $('dialog').classList.add('hidden'); res(); }; });
+  return new Promise(res => { const end = v => () => { $('dialog').classList.add('hidden'); res(v); }; $('dlgOk').onclick = end(true); $('dlgNo').onclick = end(false); });
 }
 
 // IndexedDB: a: audio file, l: level, c: cover picture. Falls back to memory
@@ -140,10 +142,24 @@ async function hostedFor(s) {
 // matches one uses it, also when it was added long ago; every other song gets
 // its map from the same rules, fed by what the phone heard in the file.
 let charts = [];
-const chartsReady = fetch('charts-34.json').then(r => r.ok ? r.json() : null)
+const chartsReady = fetch('charts-35.json').then(r => r.ok ? r.json() : null)
   .then(j => { if (j && j.format === 2) charts = j.songs; }).catch(() => {});
 const chartFor = s => s.demo ? null : charts.find(c => c.id === s.id) || charts.find(c => c.size === s.size) ||
   charts.find(c => norm(c.title) === norm(s.title) && norm(c.artist) === norm(s.artist) && Math.abs(c.dur - s.dur) < 1500) || null;
+// Songs that come with the game: made for the Slop Arcade games, so they are free
+// to ship. The page only holds their maps; the music is fetched the first time a
+// song is played and kept, like any added song. One that was deleted stays away.
+function addOwn(again) {
+  const had = again ? [] : store.get('own', []); let n = 0;
+  for (const c of charts) if (c.own && !had.includes(c.id) && !byId(c.id)) { songs.push({ id: c.id, own: c.own, title: c.title, artist: c.artist, album: '', genre: '', dur: c.dur, bpm: c.bpm, added: 0, cover: false, lv: LV, file: '', size: 0 }); n++; }
+  store.set('own', [...new Set([...store.get('own', []), ...charts.filter(c => c.own).map(c => c.id)])]); if (n) saveSongs(); return n;
+}
+async function audioOf(s) {
+  let b = await idb.get('a:' + s.id); if (b || !s.own) return b;
+  const r = await fetch(s.own); if (!r.ok) throw new Error('offline'); b = await r.blob(); if (b.size < 1e5) throw new Error('offline');
+  if (byId(s.id)) { try { await idb.set('a:' + s.id, b); s.size = b.size; saveSongs(); } catch {} } return b;
+}
+const beatsOf = async s => { if (!s.own) return idb.get('l:' + s.id); await chartsReady; const c = chartFor(s); return c && { bpm: c.bpm, period: c.period, phase: c.phase, energy: c.energy.map(v => v / 99), onsets: [] }; };
 // Browsers trim the silent start of an MP3 differently (up to ~50 ms). Each
 // chart carries the loudness outline (1 ms steps) of a stretch with sharp
 // attacks; find where this device's decoding has it and return the shift in ms.
@@ -190,18 +206,27 @@ async function addFiles(files) {
   saveSongs(); renderTracks(); queueBuild();
   if (dup && !added) $('libStatus').textContent = 'Those songs are already in your list.';
 }
-async function removeSong(id) {
-  songs = songs.filter(s => s.id !== id); saveSongs();
-  for (const k of ['a:', 'l:', 'c:', 'r:']) await idb.del(k + id);
-  const u = coverURL.get(id); if (u) URL.revokeObjectURL(u); coverURL.delete(id);
-  const best = store.get('best', {}); for (const k of Object.keys(best)) if (k.startsWith(id + '|')) delete best[k]; store.set('best', best);
-  renderTracks();
+/* Deleting: the songs leave the list at once and can come back for a few seconds.
+   The files, levels and scores go when that time is up, or the next time the app opens. */
+const bin = { list: null, timer: 0 };
+function deleteSongs(ids) {
+  const set = new Set(ids); emptyBin(); bin.list = songs.map((s, i) => [i, s]).filter(q => set.has(q[1].id)); if (!bin.list.length) return;
+  songs = songs.filter(s => !set.has(s.id)); store.set('trash', [...new Set([...store.get('trash', []), ...set])]); saveSongs(); renderTracks();
+  const n = bin.list.length; toast(n === 1 ? `Deleted "${bin.list[0][1].title}"` : `Deleted ${n} songs`, undoDelete); bin.timer = setTimeout(emptyBin, 8000);
 }
+function undoDelete() { if (!bin.list) return; clearTimeout(bin.timer); for (const [i, s] of bin.list) if (!songs.some(q => q.id === s.id)) songs.splice(Math.min(i, songs.length), 0, s); bin.list = null; store.set('trash', []); saveSongs(); renderTracks(); queueBuild(); }
+async function emptyBin() {
+  clearTimeout(bin.timer); bin.list = null; const gone = store.get('trash', []).filter(id => !songs.some(s => s.id === id)); if (!gone.length) { store.set('trash', []); return; } toast('');
+  const best = store.get('best', {}); for (const k of Object.keys(best)) if (gone.includes(k.split('|')[0])) delete best[k]; store.set('best', best);
+  for (const id of gone) { if (songs.some(s => s.id === id)) continue; const u = coverURL.get(id); if (u) URL.revokeObjectURL(u); coverURL.delete(id); for (const k of ['a:', 'l:', 'c:', 'r:']) await idb.del(k + id); }
+  store.set('trash', store.get('trash', []).filter(id => !gone.includes(id)));
+}
+function toast(text, undo) { const e = $('toast'); e.classList.toggle('on', !!text); if (!text) return; e.firstChild.textContent = text; e.lastChild.onclick = () => { e.classList.remove('on'); undo(); }; }
 
 // Silent level building: one song at a time, decoded and analyzed here.
 // Nothing is played. Rows stay grey until their level is ready.
 const build = { busy: false, cur: null };
-const needsBuild = s => s.lv !== LV && !s.err;
+const needsBuild = s => s.lv !== LV && !s.err && !s.own;
 async function queueBuild() {
   if (build.busy) return; build.busy = true;
   renderStatus();
@@ -232,8 +257,8 @@ function renderStatus() {
   $('prepBar').classList.toggle('hidden', !build.busy);
   $('prepBar').firstChild.style.width = (n ? ready / n * 100 : 0) + '%';
   $('libStatus').textContent = !n ? '' : build.busy ? `Listening to your songs. ${ready} of ${n} ready` : `${n} song${n === 1 ? '' : 's'}` + (songs.some(s => s.err) ? `, ${songs.filter(s => s.err).length} couldn't be read` : '');
-  $('empty').classList.toggle('hidden', n > 0);
-  for (const id of ['libTools', 'editBtn', 'demoBtn2']) $(id).classList.toggle('hidden', n === 0);
+  $('empty').classList.toggle('hidden', songs.some(s => !s.own)); $('tracks')[n ? 'after' : 'before']($('empty'));
+  for (const id of ['libTools', 'editBtn', 'demoBtn2']) $(id).classList.toggle('hidden', n === 0); $('demoBtn').classList.toggle('hidden', n > 0);
   if (!n && editing) { editing = false; renderSegs(); }
 }
 
@@ -373,10 +398,10 @@ class Ride {
       const c = audioCtx(); snd.make(c);
       const [ww, pack] = await Promise.all([getWorld(), (async () => {
         if (this.track.demo) { await renderDemo(); return [DEMO.clipBuffer, DEMO.an || (DEMO.an = LLAnalysis.analyze(DEMO.clipBuffer))]; }
-        const [blob, lvl] = await Promise.all([idb.get('a:' + this.track.id), idb.get('l:' + this.track.id)]); if (!blob || !lvl) throw new Error('missing');
+        const [blob, lvl] = await Promise.all([audioOf(this.track), beatsOf(this.track)]); if (!blob || !lvl) throw new Error('missing');
         const bytes = await blob.arrayBuffer(); return [await new Promise((ok, no) => { const p = c.decodeAudioData(bytes, ok, no); if (p && p.then) p.then(ok, no); }), lvl];
       })()]); w = ww; [buffer, an] = pack;
-    } catch (e) { $('loading').classList.add('hidden'); if (this.state === 'done') return; await dialog('Couldn\'t load this song', 'Try adding the file again.'); return quit(); }
+    } catch (e) { $('loading').classList.add('hidden'); if (this.state === 'done') return; await dialog('Couldn\'t load this song', this.track.own ? 'It downloads the first time you play it, so you need to be online once.' : 'Try adding the file again.'); return quit(); }
     if (this.state === 'done') return;
     if (!w) { $('loading').classList.add('hidden'); await dialog('3D is not available here', 'This phone or browser can\'t draw the game (it needs WebGL 2). Try updating iOS or Chrome.'); return quit(); }
     this.w = w; w.resize(); await chartsReady; if (this.state === 'done') return;
@@ -385,10 +410,10 @@ class Ride {
     else { const m = this.track.demo ? (DEMO.map || (DEMO.map = TTGroove.build(TTGroove.hear(an, LLAnalysis.gridT, LLAnalysis.beatAt)))) : TTGroove.build(TTGroove.hear(an, LLAnalysis.gridT, LLAnalysis.beatAt)); lv = m[this.diff]; parts = m.parts; per = an.period; ph = an.phase; }
     this.duration = buffer.duration * 1000; this.energy = an.energy || null; this.period = 60000 / per >= 152 ? per * 2 : per; this.phase = ph + this.shift;
     // twelve metres go by every bar, so arches and lamps pass in time
-    const [env, seed] = placeOf(this.track); w.build(env, seed); $('game').dataset.look = w.look ? 'clean' : 'dots'; $('game').style.setProperty('--tone', w.tone()); const p0 = parts.length > 1 ? parts[1][0] : ph; 
+    const [env, seed] = placeOf(this.track); w.build(env, seed); const p0 = parts.length > 1 ? parts[1][0] : ph; 
     // the road and the notes on it move at one speed: as fast as the level wants, and so that a bar is a round number of rooms
     { const bar = 4 * this.period, want = this.cfg.pace * bar / TTWorld.L, q = [0.5, 0.75, 1, 1.5, 2].sort((a, b) => Math.abs(Math.log(a / want)) - Math.abs(Math.log(b / want)))[0]; this.v = q * TTWorld.L / bar; } w.pace(this.v); this.segs = mc && mc.beats ? mc.beats : [[ph, per]]; this.t0 = p0 + this.shift; this.pos = t => (t - this.t0) * this.v;
-    w.setSections(plan(parts, seed, t => this.pos(t + this.shift))); faceOf(this.track);
+    w.setSections(plan(parts, seed, t => this.pos(t + this.shift)));
     this.notes = lv.filter(n => !n[3]).map(([time, lane, len]) => ({ time: time + this.shift, lane, len: len || 0, state: 0 }));
     this.notes.forEach((n, i) => { const m = this.notes[i + 1]; if (m && m.time === n.time && m.lane !== n.lane) n.pair = true; });
     this.total = this.notes.length; w.fade = 0; w.hurt = 0; w.press = [0, 0, 0]; w.fl = [0, 0, 0]; this.lastPerf = performance.now();
@@ -430,13 +455,13 @@ class Ride {
     this.counts[j]++; this.combo++; this.maxCombo = Math.max(this.maxCombo, this.combo); this.mult = Math.min(4, 1 + Math.floor(this.combo / 10)); this.score += PTS[j] * this.mult;
     this.say(j === 'perfect' ? 'PERFECT' : err < 0 ? 'EARLY' : 'LATE', j === 'perfect' ? 'top' : 'mid'); if (this.seen.tap < 12) this.seen.tap++;
   }
-  lose() { this.combo = 0; this.mult = 1; faceSay('bad'); }
+  lose() { this.combo = 0; this.mult = 1; }
   say(text, cls) { const e = $('call'); if (this.sayT !== text) { this.sayT = text; e.textContent = text; } this.sayN = !this.sayN; e.className = 'c-' + cls + (this.sayN ? ' again' : ''); }
   hint(t) { if (this.hintT === t) return; this.hintT = t; const e = $('hint'); e.textContent = t || ''; e.classList.toggle('on', !!t); }
   paintHud(all) {
     if (all || this.score !== this._s) { this._s = this.score; $('score').textContent = this.score.toLocaleString(); }
-    if (all || this.combo !== this._c) { this._c = this.combo; $('combo').textContent = this.combo; }
-    if (all || this.mult !== this._m) { this._m = this.mult; $('mult').textContent = '×' + this.mult; $('mult').classList.toggle('hot', this.mult > 1); if (this.mult > 1) faceSay('good'); }
+    if (all || this.combo !== this._c) { this._c = this.combo; $('combo').textContent = this.combo; $('multRing').style.strokeDashoffset = this.combo >= 30 ? 0 : 100 - this.combo % 10 * 10; }
+    if (all || this.mult !== this._m) { this._m = this.mult; $('mult').textContent = '×' + this.mult; $('mult').parentNode.classList.toggle('full', this.mult > 3); }
   }
   // ---- clock ----
   async pause() { if (this.state !== 'play') return; this.state = 'paused'; for (const id of [...this.touch.keys()]) this.touch.delete(id); await this.clock.pause(); cancelAnimationFrame(this.raf); $('pauseMenu').classList.remove('hidden'); }
@@ -479,9 +504,6 @@ class Ride {
     tr.n = k; tr.tb0 = ph + kb * bp - now; tr.tb1 = bp; tr.tb2 = ((kb % 4) + 4) % 4; tr.show = Math.max(0, Math.min(1, (now + LEAD_IN - 500) / 900)) * w.fade; S.s = this.pos(now); S.beat = beat * (0.35 + 0.65 * e); S.energy = e; w.ride(dt, S);
   }
 }
-// the little portrait in the status bar is the album cover, boiled down to a few dots
-function faceOf(s) { const c = $('face'), x = c.getContext('2d'); x.fillStyle = '#2a2622'; x.fillRect(0, 0, 24, 24); coverOf(s).then(async u => { if (!u) return; const im = new Image(); im.src = u; await im.decode(); x.drawImage(im, 0, 0, 24, 24); }).catch(() => {}); }
-let faceT = 0; function faceSay(k) { const c = $('face'); c.className = k; clearTimeout(faceT); faceT = setTimeout(() => { c.className = ''; }, 260); }
 /* ---------- 5. recording a take ----------
    The song plays on a flat three-lane board and you tap it the way it should
    feel. Kept from the first version of the game (drawn by render.js). */
@@ -521,13 +543,13 @@ class Game {
       const c = audioCtx();
       if (this.track.demo) { await renderDemo(); buffer = DEMO.clipBuffer; an = DEMO.an || (DEMO.an = LLAnalysis.analyze(buffer)); }
       else {
-        const [blob, lvl] = await Promise.all([idb.get('a:' + this.track.id), idb.get('l:' + this.track.id)]);
+        const [blob, lvl] = await Promise.all([audioOf(this.track), beatsOf(this.track)]);
         if (!blob || !lvl) throw new Error('missing');
         an = lvl;
         const bytes = await blob.arrayBuffer();
         buffer = await new Promise((ok, no) => { const p = c.decodeAudioData(bytes, ok, no); if (p && p.then) p.then(ok, no); });
       }
-    } catch (e) { $('loading').classList.add('hidden'); if (this.state === 'done') return; await dialog('Couldn\'t load this song', 'Try adding the file again.'); return quit(); }
+    } catch (e) { $('loading').classList.add('hidden'); if (this.state === 'done') return; await dialog('Couldn\'t load this song', this.track.own ? 'It downloads the first time you play it, so you need to be online once.' : 'Try adding the file again.'); return quit(); }
     if (this.state === 'done') return;
     this.period = an.period; this.phase = an.phase; this.bpm = an.bpm; this.energy = an.energy || null;
     await chartsReady;
@@ -747,12 +769,14 @@ const stageHome = () => { $('stage').appendChild($('gl')); };
 
 let diff = store.get('diff', 'normal'); if (!DIFF[diff]) diff = 'normal';
 let groupBy = store.get('groupBy2', 'recent');
-let query = '', editing = false, lastPlayed = null;
+let query = '', editing = false, lastPlayed = null; const marked = new Set(), shown = () => { const q = norm(query); return songs.filter(s => !q || norm(s.title + ' ' + s.artist + ' ' + s.album).includes(q)); };
 const tempoOf = s => !s.bpm ? 'Getting ready' : s.bpm < 95 ? 'Chill, under 95 BPM' : s.bpm < 125 ? 'Groove, 95 to 125 BPM' : s.bpm < 150 ? 'Fast, 125 to 150 BPM' : 'Frantic, over 150 BPM';
 const artistKey = s => { const a = (s.artist || '?').replace(/^\$/, 'S').trim(); const c = a[0].toUpperCase(); return /[A-Z]/.test(c) ? c : '#'; };
 function renderSegs() {
   document.querySelectorAll('#groupSeg button').forEach(b => { b.classList.toggle('on', b.dataset.g === groupBy); b.setAttribute('aria-checked', b.dataset.g === groupBy); });
-  $('editBtn').textContent = editing || picking ? 'Done' : 'Edit list';
+  $('editBtn').textContent = editing || picking ? 'Done' : 'Select'; $('library').classList.toggle('sel', editing);
+  $('allBtn').classList.toggle('hidden', !editing); $('pickBar').classList.toggle('hidden', !editing); if (!editing) marked.clear(); for (const id of marked) if (!songs.some(s => s.id === id)) marked.delete(id);
+  const n = marked.size, all = shown(); $('delBtn').disabled = !n; $('delBtn').textContent = n ? `Delete ${n} song${n === 1 ? '' : 's'}` : 'Pick the songs to delete'; $('allBtn').textContent = n && all.every(s => marked.has(s.id)) ? 'Select none' : 'Select all'; if (editing) $('libStatus').textContent = n + ' selected';
 }
 
 // hear a song from its sheet
@@ -764,19 +788,24 @@ function stopPreview() {
 }
 async function togglePreview(s) {
   if (preview.id === s.id) { stopPreview(); return; } stopPreview(); preview.id = s.id; $('shPrev').classList.add('on'); $('shPrev').setAttribute('aria-label', 'Stop');
-  const blob = await idb.get('a:' + s.id); if (preview.id !== s.id || !blob) { if (!blob) stopPreview(); return; }
+  const blob = await audioOf(s).catch(() => null); if (preview.id !== s.id || !blob) { if (!blob) stopPreview(); return; }
   if (!preview.audio) { preview.audio = new Audio(); preview.audio.addEventListener('ended', stopPreview); }
   preview.url = URL.createObjectURL(blob); preview.audio.src = preview.url;
   preview.audio.addEventListener('loadedmetadata', () => { if (preview.audio.duration > 60) preview.audio.currentTime = preview.audio.duration * 0.3; }, { once: true });
   preview.audio.play().catch(stopPreview);
 }
 const NOTE = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff66" stroke-width="1.4"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>');
-const cover = (img, s) => { img.src = NOTE; img.className = 'nocover'; if (s.cover) coverOf(s).then(u => { if (u) { img.src = u; img.className = ''; } }); };
+// covers for the built-in songs: a few plain shapes each
+const EMBLEM = { butter: '<rect x="22" y="26" width="56" height="56" rx="12"/><path d="M34 38h22l10 12-10 10H34z" fill="#111"/>', sheep: '<circle cx="50" cy="50" r="30"/><circle cx="64" cy="42" r="28" fill="#111"/><path d="M18 78h64" stroke="#fff" stroke-width="5"/>', radio: '<path d="M16 50h12l8-24 12 50 12-38 8 24 4-12h12" fill="none" stroke="#fff" stroke-width="6" stroke-linejoin="round"/>', ropes: '<path d="M14 34Q50 96 86 34M14 66Q50 4 86 66" fill="none" stroke="#fff" stroke-width="6"/>', pigeon: '<path d="M20 28h60v36H46L32 78V64H20z"/><path d="M34 46h32" stroke="#111" stroke-width="6" stroke-dasharray="6 7"/>', zoom: '<path d="M52 10 24 56h20l-6 34 38-50H54z"/>', catnip: '<path d="M50 88V46M50 60C24 60 20 36 24 24c18 2 26 14 26 30C50 38 58 26 76 24c4 14 0 36-26 36" fill="none" stroke="#fff" stroke-width="6" stroke-linejoin="round"/>' };
+const emblem = s => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#111"/><g fill="#fff">${EMBLEM[s.id.slice(4)] || ''}</g></svg>`);
+const cover = (img, s) => { img.src = NOTE; img.className = 'nocover'; if (s.own) { img.src = emblem(s); img.className = ''; } else if (s.cover) coverOf(s).then(u => { if (u) { img.src = u; img.className = ''; } }); };
 // 34 only added notes where there were none, so earlier scores stay (they are simply easier to beat)
 const okBest = (d, b) => !!b && b.v >= (d === 'expert' ? 33 : 32);
 const bestOf = (best, s) => { let g = null; for (const d of ['easy', 'normal', 'hard', 'expert']) { const b = best[s.id + '|' + d]; if (okBest(d, b)) g = { d, ...b }; } return g; };
 // how hard each level of a song is, 1 to 20, from its notes. Ready for Ryan's songs; worked out once for others
-const LEVELS = ['easy', 'normal', 'hard', 'expert'], RV = 34, HARDNESS = [[4, 'Chill', '#7fd8a4'], [8, 'Steady', '#f2d35c'], [12, 'Tough', '#ff9f43'], [16, 'Wild', '#ff6246'], [20, 'Brutal', '#e84aa8']], bandOf = n => HARDNESS.find(b => n <= b[0]);
+const LEVELS = ['easy', 'normal', 'hard', 'expert'], RV = 34, HARDNESS = [[4, 'Chill'], [8, 'Steady'], [12, 'Tough'], [16, 'Wild'], [20, 'Brutal']], bandOf = n => HARDNESS.find(b => n <= b[0]);
+// five bars, filled as far as the song is hard
+const meter = v => { const e = document.createElement('span'); e.className = 'meter'; for (let i = 0; i < 5; i++) { const b = document.createElement('i'), f = Math.max(0, Math.min(1, (v - i * 4) / 4)); b.style.setProperty('--f', f); e.append(b); } return e; };
 const rated = new Map();
 function ratesOf(s) {
   if (rated.has(s.id)) return rated.get(s.id); const c = !s.demo && chartFor(s); let r = null;
@@ -786,22 +815,24 @@ function ratesOf(s) {
 let rating = false;
 async function rateRest() {
   if (rating) return; rating = true; let n = 0;
-  try { for (const s of [...songs]) { if (s.lv !== LV || ratesOf(s) || (game && game.state !== 'done')) continue; const an = await idb.get('l:' + s.id); if (!an) continue; await new Promise(ok => setTimeout(ok, 30)); const m = TTGroove.build(TTGroove.hear(an, LLAnalysis.gridT, LLAnalysis.beatAt)); s.rate = [RV, ...LEVELS.map(d => TTGroove.rate(m[d]))]; n++; } } catch (e) { console.warn(e); }
+  try { for (const s of [...songs]) { if (s.own || s.lv !== LV || ratesOf(s) || (game && game.state !== 'done')) continue; const an = await idb.get('l:' + s.id); if (!an) continue; await new Promise(ok => setTimeout(ok, 30)); const m = TTGroove.build(TTGroove.hear(an, LLAnalysis.gridT, LLAnalysis.beatAt)); s.rate = [RV, ...LEVELS.map(d => TTGroove.rate(m[d]))]; n++; } } catch (e) { console.warn(e); }
   rating = false; if (n) { saveSongs(); if (!$('library').classList.contains('hidden')) renderTracks(); if (sheetSong && !$('sheet').classList.contains('hidden')) openSheet(sheetSong); }
 }
+// keep a finger on a song to start selecting
+function hold(b, f) { let t = 0, x = 0, y = 0; const no = () => clearTimeout(t); b.addEventListener('pointerdown', e => { x = e.clientX; y = e.clientY; no(); t = setTimeout(() => { b.onclick = null; f(); }, 520); }); b.addEventListener('pointermove', e => { if (Math.hypot(e.clientX - x, e.clientY - y) > 9) no(); }); for (const k of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(k, no); b.addEventListener('contextmenu', e => e.preventDefault()); }
 function trackRow(s, best) {
   const li = document.createElement('li'), b = document.createElement('button'); b.className = 'row'; const img = document.createElement('img'); img.alt = ''; img.loading = 'lazy'; cover(img, s);
   const t = document.createElement('span'); t.className = 't'; const n = document.createElement('b'); n.textContent = s.title; const a = document.createElement('i'); a.textContent = s.artist; t.append(n, a); b.append(img, t); const r = document.createElement('span'); r.className = 'r';
-  if (editing) { r.className += ' rm'; r.textContent = 'Remove'; b.setAttribute('aria-label', 'Remove ' + s.title); b.onclick = () => removeSong(s.id); }
+  if (editing) { const c = document.createElement('span'); c.className = 'tick2'; b.prepend(c); const on = marked.has(s.id); b.setAttribute('role', 'checkbox'); b.setAttribute('aria-checked', on); b.setAttribute('aria-label', s.title); r.textContent = s.dur ? fmtT(s.dur) : ''; b.onclick = () => { marked.has(s.id) ? marked.delete(s.id) : marked.add(s.id); b.setAttribute('aria-checked', marked.has(s.id)); renderSegs(); }; }
   else if (s.lv !== LV) { li.className = 'locked'; r.textContent = s.err ? 'Can\'t read' : build.cur === s.id ? 'Listening' : 'In line'; b.disabled = true; }
   else if (picking) { r.textContent = 'Record'; b.onclick = () => { picking = false; record(s); }; }
-  else { const g = bestOf(best, s), q = ratesOf(s); if (g) { a.textContent = ''; const e = document.createElement('u'); e.textContent = g.grade + ' on ' + DIFF[g.d].label; a.append(e, s.artist); } if (q) { const v = q[LEVELS.indexOf(diff)], w = bandOf(v); r.innerHTML = '<em></em><small></small>'; r.firstChild.textContent = v; r.firstChild.style.color = w[2]; r.lastChild.textContent = w[1]; } else r.textContent = s.bpm ? s.bpm + ' BPM' : ''; b.onclick = () => openSheet(s); b.setAttribute('aria-label', `${s.title}, ${s.artist}`); }
+  else { const g = bestOf(best, s), q = ratesOf(s); if (g) { a.textContent = ''; const e = document.createElement('u'); e.textContent = g.grade + ' on ' + DIFF[g.d].label; a.append(e, s.artist); } if (q) { const v = q[LEVELS.indexOf(diff)], w = bandOf(v); const e = document.createElement('em'), m = document.createElement('small'); e.textContent = v; m.textContent = w[1]; r.append(e, m, meter(v)); } else r.textContent = s.bpm ? s.bpm + ' BPM' : ''; b.onclick = () => openSheet(s); b.setAttribute('aria-label', `${s.title}, ${s.artist}`); hold(b, () => { editing = true; marked.add(s.id); renderTracks(); }); }
   b.append(r); li.append(b); return li;
 }
 const levelOf = s => { const q = ratesOf(s); return q ? q[LEVELS.indexOf(diff)] : 99; };
 function renderTracks() {
   $('levelSeg').classList.toggle('hidden', !songs.length); document.querySelectorAll('#levelSeg button').forEach(b => { b.classList.toggle('on', b.dataset.d === diff); b.setAttribute('aria-checked', b.dataset.d === diff); });
-  const ul = $('tracks'), best = store.get('best', {}), q = norm(query), list = songs.filter(s => !q || norm(s.title + ' ' + s.artist + ' ' + s.album).includes(q)); ul.textContent = '';
+  const ul = $('tracks'), best = store.get('best', {}), q = norm(query), list = shown(); ul.textContent = '';
   if (q && !list.length) { const li = document.createElement('li'); li.className = 'sec'; li.textContent = 'No songs match'; ul.append(li); }
   const sorted = groupBy === 'artist' ? [...list].sort((x, y) => x.artist.localeCompare(y.artist) || x.title.localeCompare(y.title)) : groupBy === 'tempo' ? [...list].sort((x, y) => (x.bpm || 999) - (y.bpm || 999)) : groupBy === 'hard' ? [...list].sort((x, y) => levelOf(x) - levelOf(y)) : list;
   const groupFn = groupBy === 'artist' ? artistKey : groupBy === 'tempo' ? tempoOf : groupBy === 'hard' ? (s => { const v = levelOf(s); return v > 20 ? 'Not rated yet' : bandOf(v)[1]; }) : null; let last = null;
@@ -810,9 +841,9 @@ function renderTracks() {
 }
 
 function openSheet(s) {
-  sheetSong = s; cover($('shCover'), s); $('shT').textContent = s.title; $('shA').textContent = s.artist + (s.dur ? ' · ' + fmtT(s.dur) : ''); $('shPrev').classList.toggle('hidden', !!s.demo);
+  sheetSong = s; cover($('shCover'), s); $('shT').textContent = s.title; $('shA').textContent = s.artist + (s.dur ? ' · ' + fmtT(s.dur) : ''); $('shPrev').disabled = !!s.demo; $('shDel').classList.toggle('hidden', !!s.demo);
   const best = store.get('best', {}), box = $('shD'), rt = ratesOf(s); box.textContent = '';
-  for (const d of ['easy', 'normal', 'hard', 'expert']) { const b = document.createElement('button'), r = best[s.id + '|' + d], ok = okBest(d, r); b.className = 'dif' + (d === diff ? ' on' : ''); const n = document.createElement('b'), i = document.createElement('i'); n.textContent = DIFF[d].label; i.textContent = ok ? r.grade + ' · ' + r.score.toLocaleString() : DIFF[d].sub; b.append(n, i); if (rt) { const v = rt[LEVELS.indexOf(d)], w = bandOf(v), m = document.createElement('span'); m.className = 'hard'; m.style.setProperty('--c', d === diff ? '#140500' : w[2]); m.style.setProperty('--v', v / 20); m.innerHTML = '<em></em><small></small><s></s>'; m.children[0].textContent = v; m.children[1].textContent = w[1]; b.append(m); b.setAttribute('aria-label', `${DIFF[d].label}, difficulty ${v} of 20, ${w[1]}`); } b.onclick = () => play(s, d); box.append(b); }
+  for (const d of ['easy', 'normal', 'hard', 'expert']) { const b = document.createElement('button'), r = best[s.id + '|' + d], ok = okBest(d, r); b.className = 'dif' + (d === diff ? ' on' : ''); const n = document.createElement('b'), i = document.createElement('i'); n.textContent = DIFF[d].label; i.textContent = ok ? 'Best ' + r.grade + ', ' + r.score.toLocaleString() : DIFF[d].sub; b.append(n, i); if (rt) { const v = rt[LEVELS.indexOf(d)], w = bandOf(v), m = document.createElement('span'), e = document.createElement('em'), q = document.createElement('small'); m.className = 'hard'; e.textContent = v; q.textContent = w[1]; m.append(e, q, meter(v)); b.append(m); b.setAttribute('aria-label', `${DIFF[d].label}, difficulty ${v} of 20, ${w[1]}`); } b.onclick = () => play(s, d); box.append(b); }
   $('sheet').classList.remove('hidden');
 }
 const closeSheet = () => { stopPreview(); $('sheet').classList.add('hidden'); };
@@ -833,7 +864,7 @@ function showResults(gm) {
   const st = [['Score', gm.score.toLocaleString()], ['Perfect', Math.round(100 * c.perfect / judged) + '%'], ['Best streak', gm.maxCombo], ['Missed', c.miss]], box = $('resStats'); box.textContent = '';
   for (const [k, v] of st) { const d = document.createElement('div'), b = document.createElement('b'), s = document.createElement('span'); b.textContent = v; s.textContent = k; d.append(b, s); box.append(d); }
   const best = store.get('best', {}), key = gm.track.id + '|' + gm.diff, prev = okBest(gm.diff, best[key]) ? best[key] : null; let line = '';
-  if (cut) line = 'Play to the end to save a score.'; else if (!gm.score) line = 'No notes hit.'; else if (!prev || gm.score > prev.score) { best[key] = { score: gm.score, grade, v: 34 }; store.set('best', best); line = prev ? 'New best. It was ' + prev.score.toLocaleString() + '.' : 'First score on this level.'; } else line = 'Best: ' + prev.score.toLocaleString() + ' (' + prev.grade + ')';
+  if (cut) line = 'Play to the end to save a score.'; else if (!gm.score) line = 'No notes hit.'; else if (!prev || gm.score > prev.score) { best[key] = { score: gm.score, grade, v: 35 }; store.set('best', best); line = prev ? 'New best. It was ' + prev.score.toLocaleString() + '.' : 'First score on this level.'; } else line = 'Best: ' + prev.score.toLocaleString() + ' (' + prev.grade + ')';
   $('resBest').textContent = line; const sec = world && world.cur; if (sec) still = [world.env, world.seed, sec.k | 0]; game = null; showScreen('results');
 }
 
@@ -855,6 +886,9 @@ $('groupSeg').onclick = e => { const g = e.target.dataset && e.target.dataset.g;
 $('editBtn').onclick = () => { if (picking) picking = false; else editing = !editing; renderTracks(); };
 $('search').addEventListener('input', e => { query = e.target.value; renderTracks(); });
 $('search').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
+$('allBtn').onclick = () => { const all = shown(), on = all.every(s => marked.has(s.id)); for (const s of all) on ? marked.delete(s.id) : marked.add(s.id); renderTracks(); };
+$('delBtn').onclick = async () => { const ids = [...marked], n = ids.length; if (n > 9 && !await dialog(`Delete ${n} songs?`, 'They leave the game, with their scores. The music files you added them from stay where they are.', 'Delete')) return; editing = false; deleteSongs(ids); };
+$('shDel').onclick = () => { const s = sheetSong; closeSheet(); if (s) deleteSongs([s.id]); };
 $('sheet').onclick = e => { if (e.target === $('sheet')) closeSheet(); }; $('shX').onclick = closeSheet; $('shPrev').onclick = () => sheetSong && togglePreview(sheetSong);
 $('pauseBtn').onclick = () => game && game.pause(); $('resumeBtn').onclick = () => game && game.resume();
 $('restartBtn').onclick = () => { $('pauseMenu').classList.add('hidden'); if (game && game.rec) { const g = game; g.keep(false).then(() => record(g.track)); audioCtx(); return; } if (game && game.take) { startGame(new Game(game.track, 'normal', game.take, game.auto)); return; } if (lastPlayed) play(lastPlayed, diff); };
@@ -871,13 +905,14 @@ let settingsBack = 'library';
 function renderStorage() { const mb = songs.reduce((a, s) => a + (s.size || 0), 0) / 1048576; $('storeNote').textContent = `${songs.length} song${songs.length === 1 ? '' : 's'}, ${mb.toFixed(0)} MB on this device. Your music never leaves it.`; }
 $('gearBtn').onclick = () => { settingsBack = 'library'; renderStorage(); showScreen('settings'); };
 $('settingsDone').onclick = () => { showScreen(settingsBack); renderTracks(); };
-$('rebuildBtn').onclick = () => { songs.forEach(s => { s.lv = 0; s.err = false; }); saveSongs(); showScreen('library'); renderTracks(); queueBuild(); };
-$('clearBtn').onclick = async () => { if (!confirm('Remove all songs from the game? Your music files elsewhere are not touched.')) return; for (const s of [...songs]) await removeSong(s.id); renderStorage(); };
+$('rebuildBtn').onclick = () => { songs.forEach(s => { if (!s.own) s.lv = 0; s.err = false; }); saveSongs(); showScreen('library'); renderTracks(); queueBuild(); };
+$('ownBtn').onclick = async () => { await chartsReady; if (!addOwn(true)) { dialog('They are all here', 'The built-in songs are at the end of your list.'); return; } showScreen('library'); renderTracks(); renderStatus(); };
+$('clearBtn').onclick = async () => { if (!songs.length || !await dialog('Delete all songs?', 'They leave the game, with their scores. The music files you added them from stay where they are.', 'Delete')) return; deleteSongs(songs.map(s => s.id)); renderStorage(); };
 showOffset();
 
 // Pick up new versions by itself: Safari and home-screen apps can hold on to
 // an old page, so compare with version.json and reload onto a fresh URL.
-const VERSION = 34;
+const VERSION = 35;
 async function checkVersion() {
   // also inside Slop Arcade, where the phone often resumes the old page instead of loading it again
   if ((EMBED && window.top !== window) || build.busy || (game && game.state !== 'done')) return;
@@ -889,8 +924,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) chec
 if (!('webkitdirectory' in document.createElement('input')) || /iPhone|iPad|iPod/.test(navigator.userAgent)) $('folderBtn').classList.add('hidden');
 $('isPhone').classList.toggle('hidden', !/iPhone|iPad|iPod|Android/.test(navigator.userAgent));
 $('isComputer').classList.toggle('hidden', /iPhone|iPad|iPod|Android/.test(navigator.userAgent));
-showScreen('library'); renderTracks(); queueBuild(); setTimeout(getWorld, 60); chartsReady.then(() => { rated.clear(); if (!$('library').classList.contains('hidden')) renderTracks(); setTimeout(rateRest, 400); });
+emptyBin(); showScreen('library'); renderTracks(); queueBuild(); setTimeout(getWorld, 60); chartsReady.then(() => { rated.clear(); if (addOwn()) renderStatus(); if (!$('library').classList.contains('hidden')) renderTracks(); setTimeout(rateRest, 400); });
 
 // a small hook for automated tests
-window.__ll = { plan, unpackChart, get charts() { return charts; }, LV, VERSION, idb, store, packLevel, readID3, fromName, addFiles, get songs() { return songs; }, get game() { return game; }, get world() { return world; }, play, chartFor, chartShift, record, takeCode, openTake, openSheet, showResults, paint, quit, DEMO, Ride, startGame, stageHome, ratesOf, rateRest, set still(v) { still = v; } };
+window.__ll = { plan, unpackChart, get charts() { return charts; }, LV, VERSION, idb, store, packLevel, readID3, fromName, addFiles, get songs() { return songs; }, get game() { return game; }, get world() { return world; }, play, chartFor, chartShift, record, takeCode, openTake, openSheet, showResults, paint, quit, DEMO, Ride, startGame, stageHome, ratesOf, rateRest, deleteSongs, emptyBin, set still(v) { still = v; } };
 })();
