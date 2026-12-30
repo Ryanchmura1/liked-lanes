@@ -141,6 +141,7 @@ function build(f) {
   g.parts.forEach((p, u) => { if (!u || g.parts[u - 1] !== p) out.parts.push([Math.max(0, Math.round(g.T(u * 64))), p, Math.round(g.cl[p].energy * 100) / 100]); });
   let di = 0;
   for (const d of Object.keys(DIFF)) {
+    if (d === 'expert' && f.hits && f.hits.length > 60) { out[d] = detail(g, f, S, out.hard); continue; }
     const D = DIFF[d], on = choose(g, S, D).filter(k => { const t = g.T(k); return t > 1900 && t < f.dur - 1300; }), M = on.length; di++;
     // doubles: the hardest hits, first of all where a new part starts
     const hit = k => g.Y[k][0] + g.Y[k][1] + 0.5 * g.Y[k][2] + (k % 16 === 0 ? 0.6 : k % 8 === 0 ? 0.2 : 0) + (k % 64 === 0 && k && g.parts[k >> 6] !== g.parts[(k >> 6) - 1] ? 1.5 : k % 128 === 0 ? 0.5 : 0) + (g.cl[g.parts[k >> 6]].energy - 0.7), dbl = new Set();
@@ -153,6 +154,40 @@ function build(f) {
     out[d] = notes;
   }
   return out;
+}
+
+/* Expert: Hard, plus the hits a person would add. Weighed on six human charts
+   (each song judged by weights from the other five): people add a note where
+   several instruments hit at once, where the same spot hits in the bars around
+   it, and where there is room to fill a run evenly. Loudness alone, or sticking
+   to one instrument, says much less. A note is only ever added on a hit that is
+   really there, at the moment it sounds. f.hits: [[ms, band, strength]] */
+const XW = [0.362, 1.252, 1.587, 0.092, 0.704, -3.573], XCUT = 0.4, XMAX = 0.28;      // wish, strongest hit, repeats, instruments together, fills a run evenly; start
+function detail(g, f, S, hard) {
+  const slot = g.bar / 16, N = g.N, H = f.hits, times = [], byT = new Map(); for (const n of hard) { if (!byT.has(n[0])) { byT.set(n[0], []); times.push(n[0]); } byT.get(n[0]).push(n); }
+  const busy = hard.filter(n => n[2]).map(n => [n[0] - 60, n[0] + n[2] + 130]), top = Y => Math.max(...Y), V = new Float64Array(N).fill(-99), at = new Float64Array(N); let hi = 0, ti = 0;
+  for (let k = 1; k < N - 1; k++) {
+    const t = g.T(k); while (ti < times.length && times[ti] < t) ti++; const a = ti ? t - times[ti - 1] : 1000, b = ti < times.length ? times[ti] - t : 1000; if (Math.min(a, b) < Math.max(92, slot * 0.8) || t < 1900 || t > f.dur - 1300 || S[k] < -8) continue;
+    while (hi < H.length && H[hi][0] < t - 38) hi++; const v = [0, 0, 0, 0, 0, 0]; let w = 0, m = 0; for (let q = hi; q < H.length && H[q][0] <= t + 38; q++) { const h = H[q]; v[h[1]] = Math.max(v[h[1]], h[2]); const z = h[2] * h[2]; w += z; m += z * h[0]; }
+    const mx = top(v); if (mx < 0.22 || busy.some(q => t > q[0] && t < q[1])) continue; let r = 0, c = 0; for (const d of [-32, -16, 16, 32]) if (g.Y[k + d]) { r += top(g.Y[k + d]); c++; }
+    at[k] = Math.abs(m / w - t) < 7 ? t : m / w; { const lo = ti ? times[ti - 1] + 95 : 0, hi_ = ti < times.length ? times[ti] - 95 : 1e12; at[k] = lo > hi_ ? t : Math.max(lo, Math.min(hi_, at[k])); if (Math.abs(at[k] - t) > 38) { at[k] = t; continue; } } V[k] = XW[0] * S[k] + XW[1] * mx + XW[2] * r / (c || 1) + XW[3] * v.filter(x => x > 0.2).length + XW[4] * (Math.abs(a - b) < 30 ? 1 : 0) + XW[5];
+  }
+  // the same part of the song gets the same additions wherever the sound is there each time
+  const sum = new Map(); for (let k = 0; k < N; k++) if (V[k] > -90) { const q = g.parts[k >> 6] * 32 + k % 32, e = sum.get(q) || [0, 0]; e[0] += V[k]; e[1]++; sum.set(q, e); }
+  const list = []; for (let k = 0; k < N; k++) if (V[k] > -90) { const e = sum.get(g.parts[k >> 6] * 32 + k % 32); list.push([k, 0.65 * V[k] + 0.35 * e[0] / e[1]]); }
+  list.sort((a, b) => b[1] - a[1]); const X = [], gap = Math.max(1, Math.ceil(98 / slot - 0.12)), used = new Uint8Array(N + 1), want = times.length * XMAX, all = times.slice();
+  for (const [k, v] of list) { if (X.length >= want || (v < XCUT && X.length > times.length * 0.1)) break; let ok = true; for (let q = Math.max(0, k - gap + 1); q < k + gap && q < N; q++) if (used[q]) ok = false; if (!ok) continue; let c = 0, m = 1e9; for (const t of all) { const e = Math.abs(t - at[k]); if (e < 1000) c++; if (e < m) m = e; } if (c > 14 || m < 92) continue; used[k] = 1; X.push([at[k]]); all.push(at[k]); }
+  // Hard's notes keep their lanes; the new ones go to the free lane next to them, up or down with the tune
+  const seq = times.map(t => ({ t, h: byT.get(t) })).concat(X.map(h => ({ t: Math.round(h[0]), x: h }))).sort((a, b) => a.t - b.t); let D = null; const back = [];
+  const pit = t => { let k = Math.round((t - g.T(0)) / slot); k = Math.max(0, Math.min(g.N - 1, k)); while (k > 0 && g.T(k) > t + slot / 2) k--; while (k < g.N - 1 && g.T(k) < t - slot / 2) k++; return g.pitch[k] || 0; };
+  seq.forEach((n, i) => {
+    const c = [0, 0, 0], bp = [0, 0, 0], p = seq[i - 1], gap = p ? n.t - p.t : 999, a = p ? pit(p.t) : 0, b = pit(n.t), dir = a && b && gap < 500 ? Math.sign(b - a) : 0;
+    for (let l = 0; l < 3; l++) { let own = n.h ? (n.h.length > 1 ? (l === 1 ? 0 : 0) : n.h[0][1] === l ? 0 : 50) : rnd(i * 31 + l) * 0.2, best = 1e9; if (D) for (let m = 0; m < 3; m++) { let q = D[m]; const two = p.h && p.h.length > 1, now = n.h && n.h.length > 1; if (two) q += l !== 1 && gap < 300 ? (gap < 200 ? 5 : 1.2) : 0; else if (now) q += m !== 1 && gap < 300 ? (gap < 200 ? 5 : 1.2) : 0; else { if (m === l) q += gap < 200 ? 4 : 1.2; if (dir) q += Math.sign(l - m) === dir ? -0.3 : 0.1; } if (q < best) { best = q; bp[l] = m; } } else best = 0; c[l] = best + own; }
+    D = c; back.push(bp);
+  });
+  let l = D ? D.indexOf(Math.min(...D)) : 0; const notes = []; for (let i = seq.length - 1; i >= 0; i--) { const n = seq[i]; if (n.h) for (const h of [...n.h].reverse()) notes.push(h.slice()); else notes.push([n.t, l, 0, 0]); l = back[i][l]; }
+  // no room for a free lane there (a double on one side, the middle on the other): leave it out
+  notes.reverse(); const own = new Set(times); return notes.filter((n, i) => own.has(n[0]) || !notes.some((q, j) => j !== i && Math.abs(j - i) < 4 && q[1] === n[1] && Math.abs(q[0] - n[0]) < 135));
 }
 
 // a song with no steady beat (a voice and a piano, say): follow the lead's own attacks
@@ -186,6 +221,7 @@ root.TTGroove.hear = function (an, gridT, beatAt) {
     put(0, o.low > 0.3 ? o.s * o.low * 1.7 : 0); put(1, o.s * Math.min(o.high, 0.5) * 2 * (o.low < 0.35 ? 1 : 0.5) * (mid > 0.2 ? 1 : 0.5)); put(2, o.low < 0.2 ? o.s * o.high : 0); put(4, o.s * mid * 1.3); put(5, o.s * o.low * 0.8);
     if (mid > 0.35 && o.s > best[k]) { best[k] = o.s; pitch[k] = o.pitch * 12; sus[k] = o.sus / (an.period / 4); }
   }
-  return { n, per: an.period, dur: an.duration, lock: 0.6, t, X, E, pitch, sus };
+  const hits = an.onsets.filter(o => o.s > 0.12).map(o => { const mid = Math.max(0, 1 - o.low - o.high); return [o.t, o.low > 0.4 ? 0 : o.high > 0.55 ? 2 : mid > 0.45 ? 4 : 1, Math.min(1.2, o.s)]; });
+  return { hits, n, per: an.period, dur: an.duration, lock: 0.6, t, X, E, pitch, sus };
 };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -140,7 +140,7 @@ async function hostedFor(s) {
 // matches one uses it, also when it was added long ago; every other song gets
 // its map from the same rules, fed by what the phone heard in the file.
 let charts = [];
-const chartsReady = fetch('charts-32.json').then(r => r.ok ? r.json() : null)
+const chartsReady = fetch('charts-33.json').then(r => r.ok ? r.json() : null)
   .then(j => { if (j && j.format === 2) charts = j.songs; }).catch(() => {});
 const chartFor = s => s.demo ? null : charts.find(c => c.id === s.id) || charts.find(c => c.size === s.size) ||
   charts.find(c => norm(c.title) === norm(s.title) && norm(c.artist) === norm(s.artist) && Math.abs(c.dur - s.dur) < 1500) || null;
@@ -385,8 +385,8 @@ class Ride {
     else { const m = this.track.demo ? (DEMO.map || (DEMO.map = TTGroove.build(TTGroove.hear(an, LLAnalysis.gridT, LLAnalysis.beatAt)))) : TTGroove.build(TTGroove.hear(an, LLAnalysis.gridT, LLAnalysis.beatAt)); lv = m[this.diff]; parts = m.parts; per = an.period; ph = an.phase; }
     this.duration = buffer.duration * 1000; this.energy = an.energy || null; this.period = 60000 / per >= 152 ? per * 2 : per; this.phase = ph + this.shift;
     // twelve metres go by every bar, so arches and lamps pass in time
-    const p0 = parts.length > 1 ? parts[1][0] : ph; this.v = TTWorld.L / (4 * this.period); this.t0 = p0 + this.shift; this.pos = t => (t - this.t0) * this.v;
-    const [env, seed] = placeOf(this.track); w.build(env, seed); w.setSections(plan(parts, seed, t => this.pos(t + this.shift))); faceOf(this.track);
+    const [env, seed] = placeOf(this.track); w.build(env, seed); const p0 = parts.length > 1 ? parts[1][0] : ph; this.v = w.fast * TTWorld.L / (4 * this.period); this.t0 = p0 + this.shift; this.pos = t => (t - this.t0) * this.v;
+    w.setSections(plan(parts, seed, t => this.pos(t + this.shift))); faceOf(this.track);
     this.notes = lv.filter(n => !n[3]).map(([time, lane, len]) => ({ time: time + this.shift, lane, len: len || 0, state: 0 }));
     this.notes.forEach((n, i) => { const m = this.notes[i + 1]; if (m && m.time === n.time && m.lane !== n.lane) n.pair = true; });
     this.total = this.notes.length; w.fade = 0; w.hurt = 0; w.press = [0, 0, 0]; w.fl = [0, 0, 0]; this.lastPerf = performance.now();
@@ -770,7 +770,9 @@ async function togglePreview(s) {
 }
 const NOTE = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff66" stroke-width="1.4"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>');
 const cover = (img, s) => { img.src = NOTE; img.className = 'nocover'; if (s.cover) coverOf(s).then(u => { if (u) { img.src = u; img.className = ''; } }); };
-const bestOf = (best, s) => { let g = null; for (const d of ['easy', 'normal', 'hard', 'expert']) { const b = best[s.id + '|' + d]; if (b && b.v === 32) g = { d, ...b }; } return g; };
+// Expert has new notes since 33, the other three are as they were in 32
+const okBest = (d, b) => !!b && b.v >= (d === 'expert' ? 33 : 32);
+const bestOf = (best, s) => { let g = null; for (const d of ['easy', 'normal', 'hard', 'expert']) { const b = best[s.id + '|' + d]; if (okBest(d, b)) g = { d, ...b }; } return g; };
 function trackRow(s, best) {
   const li = document.createElement('li'), b = document.createElement('button'); b.className = 'row'; const img = document.createElement('img'); img.alt = ''; img.loading = 'lazy'; cover(img, s);
   const t = document.createElement('span'); t.className = 't'; const n = document.createElement('b'); n.textContent = s.title; const a = document.createElement('i'); a.textContent = s.artist; t.append(n, a); b.append(img, t); const r = document.createElement('span'); r.className = 'r';
@@ -792,7 +794,7 @@ function renderTracks() {
 function openSheet(s) {
   sheetSong = s; cover($('shCover'), s); $('shT').textContent = s.title; $('shA').textContent = s.artist + (s.dur ? ' · ' + fmtT(s.dur) : ''); $('shPrev').classList.toggle('hidden', !!s.demo);
   const best = store.get('best', {}), box = $('shD'); box.textContent = '';
-  for (const d of ['easy', 'normal', 'hard', 'expert']) { const b = document.createElement('button'), r = best[s.id + '|' + d], ok = r && r.v === 32; b.className = 'dif' + (d === diff ? ' on' : ''); const n = document.createElement('b'), i = document.createElement('i'); n.textContent = DIFF[d].label; i.textContent = ok ? r.grade + ' · ' + r.score.toLocaleString() : DIFF[d].sub; b.append(n, i); b.onclick = () => play(s, d); box.append(b); }
+  for (const d of ['easy', 'normal', 'hard', 'expert']) { const b = document.createElement('button'), r = best[s.id + '|' + d], ok = okBest(d, r); b.className = 'dif' + (d === diff ? ' on' : ''); const n = document.createElement('b'), i = document.createElement('i'); n.textContent = DIFF[d].label; i.textContent = ok ? r.grade + ' · ' + r.score.toLocaleString() : DIFF[d].sub; b.append(n, i); b.onclick = () => play(s, d); box.append(b); }
   $('sheet').classList.remove('hidden');
 }
 const closeSheet = () => { stopPreview(); $('sheet').classList.add('hidden'); };
@@ -812,8 +814,8 @@ function showResults(gm) {
   $('grade').textContent = grade; const cut = gm.pct < 0.9; $('resHead').textContent = cut ? DIFF[gm.diff].label + ', ended early' : DIFF[gm.diff].label; $('resTitle').textContent = gm.track.title; $('resArtist').textContent = gm.track.artist;
   const st = [['Score', gm.score.toLocaleString()], ['Perfect', Math.round(100 * c.perfect / judged) + '%'], ['Best streak', gm.maxCombo], ['Missed', c.miss]], box = $('resStats'); box.textContent = '';
   for (const [k, v] of st) { const d = document.createElement('div'), b = document.createElement('b'), s = document.createElement('span'); b.textContent = v; s.textContent = k; d.append(b, s); box.append(d); }
-  const best = store.get('best', {}), key = gm.track.id + '|' + gm.diff, prev = best[key] && best[key].v === 32 ? best[key] : null; let line = '';
-  if (cut) line = 'Play to the end to save a score.'; else if (!gm.score) line = 'No notes hit.'; else if (!prev || gm.score > prev.score) { best[key] = { score: gm.score, grade, v: 32 }; store.set('best', best); line = prev ? 'New best. It was ' + prev.score.toLocaleString() + '.' : 'First score on this level.'; } else line = 'Best: ' + prev.score.toLocaleString() + ' (' + prev.grade + ')';
+  const best = store.get('best', {}), key = gm.track.id + '|' + gm.diff, prev = okBest(gm.diff, best[key]) ? best[key] : null; let line = '';
+  if (cut) line = 'Play to the end to save a score.'; else if (!gm.score) line = 'No notes hit.'; else if (!prev || gm.score > prev.score) { best[key] = { score: gm.score, grade, v: 33 }; store.set('best', best); line = prev ? 'New best. It was ' + prev.score.toLocaleString() + '.' : 'First score on this level.'; } else line = 'Best: ' + prev.score.toLocaleString() + ' (' + prev.grade + ')';
   $('resBest').textContent = line; const sec = world && world.cur; if (sec) still = [world.env, world.seed, sec.k | 0]; game = null; showScreen('results');
 }
 
@@ -856,7 +858,7 @@ showOffset();
 
 // Pick up new versions by itself: Safari and home-screen apps can hold on to
 // an old page, so compare with version.json and reload onto a fresh URL.
-const VERSION = 32;
+const VERSION = 33;
 async function checkVersion() {
   // also inside Slop Arcade, where the phone often resumes the old page instead of loading it again
   if ((EMBED && window.top !== window) || build.busy || (game && game.state !== 'done')) return;

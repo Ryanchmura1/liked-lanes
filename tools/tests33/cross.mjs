@@ -1,0 +1,3 @@
+/* the moment just before each kind of change between parts */
+import {open,add,ride} from './play.mjs'; const {p,close}=await open(8973,{}); await p.goto('http://127.0.0.1:8973/taptap-hero/'); await p.waitForFunction('__ll.world'); await p.addStyleTag({content:'#slop-tab,#slop-menu,#intro,#hint,#call{display:none!important}'}); await add(p,[34]); await ride(p,0,'expert'); await p.evaluate(()=>{step(20000,0)});
+for(const e of ['candy','beach','reef','fair','sky','hell','toys','clock']){ await p.evaluate(e=>{const w=__ll.game.w,s=__ll.game.S.s; w.build(e,3); w.setSections([{s:-1e9,k:1,e:.9},{s:Math.ceil((s+9)/12)*12,k:2,e:.6}]); step(17,1)},e); await p.screenshot({path:`/root/w/shots/e_c_${e}_0.png`}); } await close();

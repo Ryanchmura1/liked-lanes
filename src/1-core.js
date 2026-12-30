@@ -140,7 +140,7 @@ async function hostedFor(s) {
 // matches one uses it, also when it was added long ago; every other song gets
 // its map from the same rules, fed by what the phone heard in the file.
 let charts = [];
-const chartsReady = fetch('charts-32.json').then(r => r.ok ? r.json() : null)
+const chartsReady = fetch('charts-33.json').then(r => r.ok ? r.json() : null)
   .then(j => { if (j && j.format === 2) charts = j.songs; }).catch(() => {});
 const chartFor = s => s.demo ? null : charts.find(c => c.id === s.id) || charts.find(c => c.size === s.size) ||
   charts.find(c => norm(c.title) === norm(s.title) && norm(c.artist) === norm(s.artist) && Math.abs(c.dur - s.dur) < 1500) || null;

@@ -67,8 +67,8 @@ class Ride {
     else { const m = this.track.demo ? (DEMO.map || (DEMO.map = TTGroove.build(TTGroove.hear(an, LLAnalysis.gridT, LLAnalysis.beatAt)))) : TTGroove.build(TTGroove.hear(an, LLAnalysis.gridT, LLAnalysis.beatAt)); lv = m[this.diff]; parts = m.parts; per = an.period; ph = an.phase; }
     this.duration = buffer.duration * 1000; this.energy = an.energy || null; this.period = 60000 / per >= 152 ? per * 2 : per; this.phase = ph + this.shift;
     // twelve metres go by every bar, so arches and lamps pass in time
-    const p0 = parts.length > 1 ? parts[1][0] : ph; this.v = TTWorld.L / (4 * this.period); this.t0 = p0 + this.shift; this.pos = t => (t - this.t0) * this.v;
-    const [env, seed] = placeOf(this.track); w.build(env, seed); w.setSections(plan(parts, seed, t => this.pos(t + this.shift))); faceOf(this.track);
+    const [env, seed] = placeOf(this.track); w.build(env, seed); const p0 = parts.length > 1 ? parts[1][0] : ph; this.v = w.fast * TTWorld.L / (4 * this.period); this.t0 = p0 + this.shift; this.pos = t => (t - this.t0) * this.v;
+    w.setSections(plan(parts, seed, t => this.pos(t + this.shift))); faceOf(this.track);
     this.notes = lv.filter(n => !n[3]).map(([time, lane, len]) => ({ time: time + this.shift, lane, len: len || 0, state: 0 }));
     this.notes.forEach((n, i) => { const m = this.notes[i + 1]; if (m && m.time === n.time && m.lane !== n.lane) n.pair = true; });
     this.total = this.notes.length; w.fade = 0; w.hurt = 0; w.press = [0, 0, 0]; w.fl = [0, 0, 0]; this.lastPerf = performance.now();
