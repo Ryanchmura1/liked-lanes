@@ -225,6 +225,41 @@ const idOf = (name, size) => 's' + hashStr(name + '|' + size).toString(36);
 const idsOf = (name, size) => [...new Set([name, name.normalize('NFC'), name.normalize('NFD')])].map(n => idOf(n, size));
 // the same song from another file; not for songs without an artist
 const keyOf = s => { const c = v => (v || '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim(), a = c(s.artist); return a && a !== 'unknown artist' ? c(s.title) + '|' + a : ''; };
+/* Is this song here already, under another file name, with other tags or none? First
+   what it is called (without "official video", "feat. ..." and the like; live, remix,
+   edit, sped up and so on stay, they are other songs), then how long it is, and where
+   the names leave a doubt, how it sounds. */
+const NOISE = /\b(official|music|lyrics?|audio|video|visuali[sz]er|hd|hq|4k|mv|version originale|free download|out now|prod(uced)? by .*)\b/g;
+function nameOf(title) {
+  let t = (title || '').normalize('NFKC').toLowerCase().replace(/\.(mp3|m4a|aac|wav|flac|ogg|opus|aiff?)$/, '').replace(/[’`´]/g, "'").replace(/_/g, ' ');
+  t = t.replace(/[([{]([^)\]}]*)[)\]}]/g, (m, a) => { a = a.trim(); return /^(feat|ft|featuring|with|w\/)\b/.test(a) || /^\d{1,2}$/.test(a) || !a.replace(NOISE, '').replace(/[^\p{L}\p{N}]/gu, '') ? ' ' : ' ' + a + ' '; }).replace(/\s(feat\.?|ft\.?|featuring)\s.*$/, '').replace(/\s+copy( \d+)?$/, '');
+  return t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/'/g, '').replace(/[^\p{L}\p{N}#$]+/gu, ' ').trim();
+}
+const KIND = /\b(live|remix|mix|edit|vip|bootleg|instrumental|a ?cappella|acoustic|demo|clean|explicit|extended|radio|sped up|slowed|nightcore|reverb|remaster(ed)?|cover|karaoke|version|part|pt)\b/g, kindOf = t => (t.match(KIND) || []).sort().join();
+const whoOf = a => { const l = (a || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/\s*(?:,|;|\/|&|\+| x | and | vs\.? | feat\.? | ft\.? | featuring | with )\s*/).map(v => v.replace(/[^\p{L}\p{N}$]+/gu, ' ').replace(/ (topic|vevo|official)$/, '').trim()).filter(Boolean); return l.length === 1 && /^unknown( artist)?$/.test(l[0]) ? [] : l; };
+let quick = true;           // false once the phone won't tell a length without decoding
+async function lengthOf(blob) {
+  if (quick) { const a = new Audio(), u = URL.createObjectURL(blob); a.preload = 'metadata'; const d = await new Promise(ok => { const t = setTimeout(() => ok(0), 2500); a.onloadedmetadata = () => { clearTimeout(t); ok(isFinite(a.duration) ? a.duration * 1000 : 0); }; a.onerror = () => { clearTimeout(t); ok(-1); }; a.src = u; a.load(); }); a.removeAttribute('src'); a.load(); URL.revokeObjectURL(u); if (d > 0) return d; if (!d) quick = false; }
+  try { return (await LLAnalysis.decode(await blob.arrayBuffer())).duration * 1000; } catch { return 0; }
+}
+// loudness every 20 ms; the same recording gives the same curve, also from another file or at another volume
+async function curveOf(blob) { const x = LLAnalysis.mono(await LLAnalysis.decode(await blob.arrayBuffer())), n = Math.floor(x.length / 441), c = new Float32Array(n); for (let i = 0; i < n; i++) { let m = 0; for (let j = i * 441; j < i * 441 + 441; j += 3) m += x[j] * x[j]; c[i] = Math.log(m + 1e-3); } return c; }
+function sameCurve(a, b) {
+  let top = 0; for (let d = -75; d <= 75; d++) { const i0 = Math.max(0, -d), n = Math.min(a.length - i0, b.length - i0 - d); let sa = 0, sb = 0, ab = 0, aa = 0, bb = 0, k = 0; for (let i = i0; i < i0 + n; i += 2) { const p = a[i], q = b[i + d]; sa += p; sb += q; ab += p * q; aa += p * p; bb += q * q; k++; } const c = (ab - sa * sb / k) / Math.sqrt((aa - sa * sa / k) * (bb - sb * sb / k) || 1); if (c > top) top = c; }
+  return top;
+}
+async function twinOf(s, blob) {
+  const t = nameOf(s.title), who = whoOf(s.artist); let len = 0, curve = null;
+  for (const o of [...songs]) {
+    if (o.own || o.id === s.id) continue; const w = whoOf(o.artist), same = !!t && nameOf(o.title) === t, one = who.some(v => w.includes(v)), blank = !who.length || !w.length; if (!same && !one && !blank) continue;
+    if (!same && t && nameOf(o.title) && !blank && kindOf(t) !== kindOf(nameOf(o.title))) continue;
+    if (!len) { len = await lengthOf(blob); if (!len) return null; } let ob = null;
+    if (!o.dur) { ob = await idb.get('a:' + o.id); if (!ob) continue; o.dur = Math.round(await lengthOf(ob)); if (!o.dur) continue; }
+    const off = Math.abs(o.dur - len); if (off > (same ? 3000 : 1500)) continue; if (same && one) return o;
+    try { ob = ob || await idb.get('a:' + o.id); if (!ob) continue; curve = curve || await curveOf(blob); if (sameCurve(curve, await curveOf(ob)) > 0.93) return o; } catch {}
+  }
+  return null;
+}
 const adding = { busy: false, q: [], n: 0, at: 0 };
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 async function addFiles(files, again) {
@@ -233,7 +268,7 @@ async function addFiles(files, again) {
   for (const f of files) { if (isZip(f)) { try { list.push(...await openZip(f)); } catch (e) { bad.push(f.name); } } else if (isAudio(f) && f.name[0] !== '.') list.push({ name: f.name, size: f.size, get: f.wrapped ? f.wrapped.get : async () => f }); }
   if (!list.length) { renderStatus(); dialog(bad.length ? 'Couldn\'t open that zip' : 'No songs found', bad.length ? 'It may still be downloading, or be damaged. Try making it again.' : 'Pick a zip, a folder or music files like MP3 or M4A.'); return; }
   adding.q.push(...list); adding.n += list.length; if (adding.busy) return;
-  adding.busy = true; awake(); await chartsReady; let added = 0, dup = 0, broken = 0, full = false, drawn = 0; const left = [], bulk = !again && list.length > 3, gone = store.get('gone', []), goneId = new Set(gone.map(g => g[0])), goneKey = new Set(gone.map(g => g[1]).filter(Boolean)), have = new Set(songs.map(s => s.id)), keys = new Set(songs.map(keyOf).filter(Boolean)), back = new Set();
+  adding.busy = true; awake(); await chartsReady; let added = 0, dup = 0, broken = 0, full = false, drawn = 0; const left = [], bulk = !again && list.length > 3, gone = store.get('gone', []), goneId = new Set(gone.map(g => g[0])), goneKey = new Set(gone.map(g => g[1]).filter(Boolean)), have = new Set(songs.map(s => s.id)), back = new Set();
   const draw = now => { if (game && game.state !== 'done') return; if (now || performance.now() - drawn > 1500) { renderTracks(); drawn = performance.now(); } else renderStatus(); };
   while (adding.q.length) {
     while (game && game.state !== 'done') await sleep(500);
@@ -246,10 +281,10 @@ async function addFiles(files, again) {
       try { const head = new Uint8Array(await f.slice(0, 10).arrayBuffer()); if (head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33) { const sz = (head[6] & 127) << 21 | (head[7] & 127) << 14 | (head[8] & 127) << 7 | (head[9] & 127); tags = readID3(new Uint8Array(await f.slice(0, 10 + sz).arrayBuffer())); } } catch {}
       const fn = fromName(e.name.normalize('NFC')), t = tags || {};
       const s = { id, title: t.title || fn.title, artist: (t.artist || fn.artist || 'Unknown artist').replace(/\s*\/\s*/g, ', '), album: t.album || '', genre: t.genre || '', dur: 0, bpm: 0, added: Date.now() + added, cover: false, lv: 0, file: e.name, size: e.size }, k = keyOf(s);
-      if (k && keys.has(k)) { dup++; continue; } if (bulk && k && goneKey.has(k)) { left.push(e); continue; }
+      if (await twinOf(s, f)) { dup++; continue; } if (bulk && k && goneKey.has(k)) { left.push(e); continue; }
       try { await idb.put('a:' + id, f); } catch (x) { if (x && /quota|space/i.test(x.name + x.message)) { full = true; adding.q.unshift(e); break; } await idb.set('a:' + id, f); }
       if (t.pic) { await idb.set('c:' + id, await shrink(t.pic)); s.cover = true; }
-      songs.unshift(s); have.add(id); if (k) keys.add(k); back.add(id); if (k) back.add(k); added++; ready(s); saveSongs(); draw(); queueBuild();
+      songs.unshift(s); have.add(id); back.add(id); if (k) back.add(k); added++; ready(s); saveSongs(); draw(); queueBuild();
     } catch { broken++; }
   }
   const rest = adding.q.length; adding.q.length = 0; adding.n = adding.at = 0; adding.busy = false;
@@ -257,8 +292,13 @@ async function addFiles(files, again) {
   draw(true); renderStatus(); queueBuild(); awake();
   if (full) { dialog('This phone is full', `${plural(added, 'song')} went in and ${rest} did not fit. Free up some space, then add the same files again: only the missing ones go in.`); return; }
   if (left.length && !added) { if (await dialog(left.length === 1 ? 'You deleted this song before' : `You deleted these ${left.length} songs before`, 'Do you want to add them again?', 'Add them')) addList(left); return; }
+  if (list.length > 3) {
+    const say = []; if (dup) say.push(dup === 1 ? '1 was already in TapTap, so it was skipped.' : `${dup} were already in TapTap, so they were skipped.`); if (left.length) say.push(`${left.length} you deleted before ${left.length === 1 ? 'was' : 'were'} left out. Pick one on its own to get it back.`);
+    if (broken) say.push(`${plural(broken, 'file')} couldn't be read.`); if (bad.length) say.push(`${plural(bad.length, 'zip')} couldn't be opened.`); if (songs.some(needsBuild)) say.push('New levels are being made now. Keep TapTap open until the list is ready.');
+    dialog(added ? `Added ${plural(added, 'song')}` : 'No new songs', say.join(' ')); return;
+  }
   const say = [added ? `Added ${plural(added, 'song')}` : 'Nothing new']; if (dup) say.push(`${dup} already here`); if (left.length) say.push(`${left.length} you deleted left out`); if (broken) say.push(`${broken} couldn't be read`); if (bad.length) say.push(`${plural(bad.length, 'zip')} couldn't be opened`);
-  if (say.length > 1 || list.length > 3) toast(say.join(', '));
+  if (say.length > 1) toast(say.join(', '));
 }
 const addList = list => { adding.q.length = 0; addFiles(list.map(e => ({ name: e.name, size: e.size, type: 'audio/x', wrapped: e })), true); };
 // keep the screen on while songs are being added and listened to
@@ -1019,7 +1059,7 @@ showOffset();
 
 // Pick up new versions by itself: Safari and home-screen apps can hold on to
 // an old page, so compare with version.json and reload onto a fresh URL.
-const VERSION = 36;
+const VERSION = 37;
 async function checkVersion() {
   // also inside Slop Arcade, where the phone often resumes the old page instead of loading it again
   if ((EMBED && window.top !== window) || build.busy || adding.busy || bin.list || (game && game.state !== 'done')) return;
@@ -1035,5 +1075,5 @@ for (const e of document.querySelectorAll('.isComputer')) e.classList.toggle('hi
 emptyBin(); showScreen('library'); renderTracks(); queueBuild(); setTimeout(getWorld, 60); chartsReady.then(() => { rated.clear(); if (addOwn()) renderStatus(); if (!$('library').classList.contains('hidden')) renderTracks(); setTimeout(rateRest, 400); });
 
 // a small hook for automated tests
-window.__ll = { plan, unpackChart, get charts() { return charts; }, LV, VERSION, idb, store, packLevel, readID3, fromName, addFiles, get songs() { return songs; }, get game() { return game; }, get world() { return world; }, play, chartFor, chartShift, record, takeCode, openTake, openSheet, showResults, paint, quit, DEMO, Ride, startGame, stageHome, ratesOf, rateRest, deleteSongs, emptyBin, openZip, adding, build, preview, set still(v) { still = v; } };
+window.__ll = { plan, unpackChart, get charts() { return charts; }, LV, VERSION, idb, store, packLevel, readID3, fromName, addFiles, get songs() { return songs; }, get game() { return game; }, get world() { return world; }, play, chartFor, chartShift, record, takeCode, openTake, openSheet, showResults, paint, quit, DEMO, Ride, startGame, stageHome, ratesOf, rateRest, deleteSongs, emptyBin, openZip, adding, nameOf, whoOf, twinOf, curveOf, sameCurve, build, preview, set still(v) { still = v; } };
 })();
