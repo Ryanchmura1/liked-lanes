@@ -121,6 +121,8 @@ const TF = `#version 300 es
 precision mediump float; precision mediump sampler2DArray; in vec4 vC; in vec3 vU; out vec4 o; uniform sampler2DArray uA; void main(){ vec3 c = vC.rgb; if (vU.z > -.5) c *= texture(uA, vU).rgb*2.; o = vec4(c*vC.a, vC.a); }`;
 
 // the three key cards
+// the three buttons, left to right, in each world's own colours (tools/world38 checks that they stay apart)
+const LANES = {hell: [0xff3a1e, 0xffc629, 0xb45cff], base: [0x38e07c, 0xffa21f, 0x6fa8ff], sewer: [0xb4fa3a, 0x18a2ac, 0xff9440], crypt: [0x9a55ff, 0xf3e0a8, 0x4fb4ff], meat: [0xf03a5f, 0xffd2ae, 0x9a45e6], grid: [0xff2fa8, 0x2fe6ff, 0x8a5cff], orbit: [0x5f7dff, 0xffb347, 0x5cf2d0], metro: [0xff5a34, 0xffd84a, 0x1fb8b0], club: [0xff3da0, 0xb8ff3c, 0x6f5cff], rainbow: [0xff4f5e, 0xffe14d, 0x38a8ff], ice: [0x2a5cff, 0xb4f6ff, 0xea7cf0], mall: [0xff74ba, 0xa6f7e0, 0x5a5cff], palace: [0xe0284f, 0xffcf52, 0x24b8c8], manor: [0xd2364c, 0xffbe58, 0x86dcd8], church: [0x8a4bff, 0xffd05a, 0x48bfff], noir: [0xf0282e, 0xf5e6c4, 0x6890bc], city: [0xff5468, 0xffdc94, 0x9a4dff], jungle: [0xff8038, 0xffeb7a, 0x0f9a72], desert: [0xe64f28, 0xffdc8c, 0x1fb0b4], blossom: [0xea3f34, 0xffc2dc, 0x2f9a80], candy: [0xff4f98, 0xffe58a, 0x7468ff], beach: [0xff6650, 0xffdc4a, 0x14b4d6], reef: [0xff6e52, 0xa6f5dc, 0x8a5cff], toys: [0xe8382e, 0xffcb1f, 0x2f78ff], farm: [0xd8362a, 0xffd462, 0x4f8fe0], clock: [0xd8602c, 0xffd98a, 0x3fa89a], sky: [0xff7f4a, 0xfff0a4, 0x3f8fff], fair: [0xf03850, 0xffe39a, 0x16b0b8], stereo: [0xf0245c, 0xffb82e, 0x4cf09a]};
 const F3 = (...a) => new Float32Array(a), LANE = [F3(.93, .16, .12), F3(1, .78, .12), F3(.20, .47, 1)], WHITE = F3(1, 1, 1), GREY = F3(.30, .29, .28);
 const FARC = new Uint8Array([0, 0, 1, 0, 1, 1]), RIGHT = new Uint8Array([0, 1, 1, 0, 1, 0]);
 const shapes = SEG => {
@@ -188,7 +190,7 @@ class World {
     gl.disable(gl.CULL_FACE); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthFunc(gl.LEQUAL); this.env = null;
   }
   // put one world together: four kinds of room, three versions of each, what stands between them, and what moves
-  build(env, seed) {
+  build(env, seed) { (LANES[env] || LANES.toys).forEach((h, l) => { for (let i = 0; i < 3; i++) LANE[l][i] = (h >> 16 - 8 * i & 255) / 255; });
     if (!ENV[env]) env = 'hell'; if (this.env === env && this.seed === seed) return; const E = ENV[env], r = rng(seed ^ 0x9e37), T = { ...E }, gl = this.gl; this.env = env; this.seed = seed; this.E = E; this.look = LOOKS[E.look || 'dots']; this.form = this.look ? ROUND : ROUGH;
     T.wall = (E.w || ['cob'])[r() * (E.w || ['']).length | 0]; T.odd = r() * 3 | 0; T.fence = r() < .5; T.open = T.open || r() < .4; const day = [null, ...E.day][r() * 3 | 0];
     const all = [], parts = this.parts = {}; let at = 0; const put = (n, f) => { const k = new Kit(); f(k); const c = k.v.length / 8; parts[n] = [at, c]; at += c; all.push(k.v); };
