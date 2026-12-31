@@ -45,8 +45,20 @@ h1 span{display:block;font-size:19px;font-weight:500;font-stretch:100%;letter-sp
 .list .sec{font-size:22px;font-weight:700;font-stretch:108%;letter-spacing:-.02em;line-height:1;padding:30px 0 10px}
 .row{display:grid;grid-template-columns:60px 1fr auto;gap:14px;align-items:center;width:100%;padding:8px 0;text-align:left}
 .row:active{opacity:.7}
-.row img{width:60px;height:60px;object-fit:cover;display:block;border-radius:9px;background:var(--p2);filter:grayscale(1) contrast(1.06);outline:1px solid var(--hair);outline-offset:-1px;-webkit-user-drag:none}
-.row img.nocover{padding:17px}
+.row{touch-action:pan-y}
+.row img,.art img{width:60px;height:60px;object-fit:cover;display:block;border-radius:9px;background:var(--p2);filter:grayscale(1) contrast(1.06);outline:1px solid var(--hair);outline-offset:-1px;-webkit-user-drag:none}
+.row img.nocover,.art img.nocover{padding:17px}
+/* a song: its picture plays it, the rest opens it, sliding it left deletes it */
+.item{position:relative;overflow:hidden;content-visibility:auto;contain-intrinsic-size:auto 76px}
+.slide{position:relative;display:grid;grid-template-columns:60px 1fr;gap:14px;align-items:center;touch-action:pan-y;transition:transform .24s var(--ease)}
+.slide .row{grid-template-columns:1fr auto;min-width:0;min-height:76px}.slide .t{min-width:0}
+.item::before{content:"Delete";position:absolute;inset:0;display:flex;align-items:center;justify-content:flex-end;padding-right:22px;background:var(--p3);color:var(--w);font-weight:680;font-size:16px;opacity:0}
+.item.drag::before,.item.out::before,.item.sure::before{opacity:1}.item.sure::before{background:var(--w);color:var(--k)}
+.item.drag .slide,.item.out .slide,.item.sure .slide{background:#000}.item.drag .slide{transition:none}.item.out{transition:height .2s var(--ease) .06s;contain-intrinsic-size:none}
+.art{position:relative;width:60px;height:60px;border-radius:9px;overflow:hidden;touch-action:pan-y}
+.art svg{position:absolute;right:4px;bottom:4px;width:22px;height:22px;padding:3px;border-radius:50%;background:rgba(0,0,0,.72);fill:#fff;stroke:none}.art .s,.art.on .p{display:none}.art.on .s{display:block}
+.art.on svg{background:var(--w);fill:#000}.art.on::after{content:"";position:absolute;left:0;bottom:0;height:3px;width:calc(var(--p,0)*100%);background:var(--w)}.art.on img{filter:grayscale(1) brightness(.6)}
+.addTop{display:flex;justify-content:space-between;align-items:flex-start}.addTop .icon{background:var(--p2)}
 .t b{display:block;font-size:17px;font-weight:620;line-height:1.25;letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .t i{display:block;margin-top:2px;font-style:normal;color:var(--dim);font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .t i u{text-decoration:none;color:var(--w);font-weight:600;margin-right:8px}
@@ -54,7 +66,7 @@ h1 span{display:block;font-size:19px;font-weight:500;font-stretch:100%;letter-sp
 .r em{font-style:normal;font-size:23px;font-weight:720;font-stretch:112%;letter-spacing:-.03em;line-height:1;color:var(--w)}.r small{display:none}
 .meter{display:grid;grid-template-columns:repeat(5,8px);gap:2px;margin-top:7px}
 .meter i{display:block;height:4px;border-radius:1px;background:linear-gradient(90deg,var(--w) calc(var(--f)*100%),var(--p3) 0)}
-.locked .row{opacity:.45}
+.locked .row,.locked .art img{opacity:.45}
 /* picking songs to delete */
 .sel .row{grid-template-columns:26px 60px 1fr auto}
 .tick2{width:26px;height:26px;border-radius:50%;border:2px solid var(--low);display:grid;place-items:center}
@@ -66,6 +78,7 @@ h1 span{display:block;font-size:19px;font-weight:500;font-stretch:100%;letter-sp
 #pickBar .go{max-width:600px;margin:0 auto;pointer-events:auto}
 #toast{position:fixed;left:calc(var(--sl) + 16px);right:calc(var(--sr) + 16px);bottom:calc(var(--sb) + 18px);z-index:30;max-width:520px;margin:0 auto;display:flex;align-items:center;gap:16px;min-height:54px;padding:0 8px 0 20px;border-radius:27px;background:var(--w);color:var(--k);font-weight:550;transform:translateY(160%);opacity:0;visibility:hidden;transition:transform .3s var(--ease),opacity .2s,visibility .3s}
 #toast.on{transform:none;opacity:1;visibility:visible}#toast span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#toast.up{bottom:calc(var(--sb) + 90px)}#toast.plain{padding:14px 22px}#toast.plain span{white-space:normal;text-align:center}#toast.plain button{display:none}
 #toast button{height:40px;padding:0 18px;border-radius:20px;background:var(--k);color:var(--w);font-weight:650}
 
 .go,.line{display:block;width:100%;min-height:54px;border-radius:27px;font-weight:650;margin-top:10px}

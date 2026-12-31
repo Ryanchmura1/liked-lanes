@@ -1,0 +1,9 @@
+import {open,add,ride} from './play.mjs'; const O='/root/w/shots/',[,,port='8971',sz='390x844',tag='m']=process.argv,[w,h]=sz.split('x').map(Number); const {p,close,errs}=await open(+port,{w,h,dsf:2}); const S=n=>p.screenshot({path:O+tag+n+'.png'});
+await p.goto(`http://127.0.0.1:${port}/taptap-hero/`); await p.waitForFunction('__ll.world'); await p.addStyleTag({content:'#slop-tab,#slop-menu{display:none!important}'}); await p.waitForTimeout(400); await S(0);
+await add(p,[34,25,40,11,3,50,12]); await p.evaluate(()=>{__ll.store.set('best',{[__ll.songs[1].id+'|hard']:{score:231400,grade:'S',v:34}}); document.querySelector('#levelSeg [data-d=hard]').click()}); await p.waitForTimeout(500); await S(1);
+await p.evaluate(()=>__ll.openSheet(__ll.songs[1])); await p.waitForTimeout(500); await S(2); await p.evaluate(()=>document.getElementById('shX').click());
+await p.evaluate(()=>{document.getElementById('editBtn').click(); const r=document.querySelectorAll('.row'); r[1].click(); r[3].click();}); await p.waitForTimeout(400); await S(3);
+await p.evaluate(()=>document.getElementById('delBtn').click()); await p.waitForTimeout(500); await S(4); await p.evaluate(()=>document.querySelector('#toast button').click()); await p.waitForTimeout(400); console.log('back',await p.evaluate(()=>__ll.songs.length));
+await p.evaluate(()=>document.getElementById('gearBtn').click()); await p.waitForTimeout(300); await S(5); await p.evaluate(()=>document.getElementById('settingsDone').click());
+await ride(p,0,'hard'); await p.waitForTimeout(700); await S(6); await p.evaluate(()=>{step(42000,0);step(17,1)}); await p.waitForTimeout(130); await S(7); await p.evaluate(()=>__ll.game.pause()); await p.waitForTimeout(500); await S(8); await p.evaluate(()=>document.getElementById('resumeBtn').click()); await p.waitForTimeout(200);
+await p.evaluate(()=>{step(250000,0)}); await p.waitForTimeout(600); await S(9); console.log(errs); await close();

@@ -49,25 +49,34 @@ const tempoOf = s => !s.bpm ? 'Getting ready' : s.bpm < 95 ? 'Chill, under 95 BP
 const artistKey = s => { const a = (s.artist || '?').replace(/^\$/, 'S').trim(); const c = a[0].toUpperCase(); return /[A-Z]/.test(c) ? c : '#'; };
 function renderSegs() {
   document.querySelectorAll('#groupSeg button').forEach(b => { b.classList.toggle('on', b.dataset.g === groupBy); b.setAttribute('aria-checked', b.dataset.g === groupBy); });
-  $('editBtn').textContent = editing || picking ? 'Done' : 'Select'; $('library').classList.toggle('sel', editing);
+  $('editBtn').textContent = editing || picking ? 'Done' : 'Select'; $('library').classList.toggle('sel', editing); $('toast').classList.toggle('up', editing);
   $('allBtn').classList.toggle('hidden', !editing); $('pickBar').classList.toggle('hidden', !editing); if (!editing) marked.clear(); for (const id of marked) if (!songs.some(s => s.id === id)) marked.delete(id);
   const n = marked.size, all = shown(); $('delBtn').disabled = !n; $('delBtn').textContent = n ? `Delete ${n} song${n === 1 ? '' : 's'}` : 'Pick the songs to delete'; $('allBtn').textContent = n && all.every(s => marked.has(s.id)) ? 'Select none' : 'Select all'; if (editing) $('libStatus').textContent = n + ' selected';
 }
 
-// hear a song from its sheet
+// hear a song: tap its picture in the list or on its page
 const preview = { audio: null, id: null, url: '' };
+const QUIET = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+function showPreview() {
+  const on = !!sheetSong && preview.id === sheetSong.id; $('shPrev').classList.toggle('on', on); $('shPrev').setAttribute('aria-label', on ? 'Stop' : 'Hear the song');
+  for (const e of document.querySelectorAll('#tracks .art')) { const o = e.dataset.id === preview.id; e.classList.toggle('on', o); e.setAttribute('aria-pressed', o); if (!o) e.style.removeProperty('--p'); }
+}
 function stopPreview() {
   if (preview.audio) preview.audio.pause(); preview.id = null;
   if (preview.url) { URL.revokeObjectURL(preview.url); preview.url = ''; }
-  $('shPrev').classList.remove('on'); $('shPrev').setAttribute('aria-label', 'Hear the song');
+  showPreview();
 }
 async function togglePreview(s) {
-  if (preview.id === s.id) { stopPreview(); return; } stopPreview(); preview.id = s.id; $('shPrev').classList.add('on'); $('shPrev').setAttribute('aria-label', 'Stop');
-  const blob = await audioOf(s).catch(() => null); if (preview.id !== s.id || !blob) { if (!blob) stopPreview(); return; }
-  if (!preview.audio) { preview.audio = new Audio(); preview.audio.addEventListener('ended', stopPreview); }
-  preview.url = URL.createObjectURL(blob); preview.audio.src = preview.url;
-  preview.audio.addEventListener('loadedmetadata', () => { if (preview.audio.duration > 60) preview.audio.currentTime = preview.audio.duration * 0.3; }, { once: true });
-  preview.audio.play().catch(stopPreview);
+  if (preview.id === s.id) { stopPreview(); return; } stopPreview(); preview.id = s.id; showPreview(); setAudioSession('playback');
+  if (!preview.audio) {
+    const a = preview.audio = new Audio(); a.addEventListener('ended', () => { if (preview.url) stopPreview(); });
+    a.addEventListener('loadedmetadata', () => { if (preview.url && a.duration > 60) a.currentTime = a.duration * 0.3; });
+    a.addEventListener('timeupdate', () => { if (preview.url && a.duration) for (const e of document.querySelectorAll('#tracks .art.on')) e.style.setProperty('--p', a.currentTime / a.duration); });
+    a.src = QUIET; a.play().catch(() => {});      // started inside the tap, so the phone lets it play the song a moment later
+  }
+  const blob = await audioOf(s).catch(() => null); if (preview.id !== s.id) return; if (!blob) { stopPreview(); if (s.own) toast('You need to be online the first time'); return; }
+  preview.url = URL.createObjectURL(blob); preview.audio.src = preview.url; const u = preview.url;
+  preview.audio.play().catch(() => { if (preview.url === u) stopPreview(); });
 }
 const NOTE = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff66" stroke-width="1.4"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>');
 // covers for the built-in songs: a few plain shapes each
@@ -95,14 +104,38 @@ async function rateRest() {
 }
 // keep a finger on a song to start selecting
 function hold(b, f) { let t = 0, x = 0, y = 0; const no = () => clearTimeout(t); b.addEventListener('pointerdown', e => { x = e.clientX; y = e.clientY; no(); t = setTimeout(() => { b.onclick = null; f(); }, 520); }); b.addEventListener('pointermove', e => { if (Math.hypot(e.clientX - x, e.clientY - y) > 9) no(); }); for (const k of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(k, no); b.addEventListener('contextmenu', e => e.preventDefault()); }
+const PLAYSTOP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="p" d="M9 6.5v11l9-5.5z"/><path class="s" d="M7.5 7.5h9v9h-9z"/></svg>';
+// one row anew, without touching the other two hundred
+function redraw(s) { if ($('library').classList.contains('hidden')) return; const o = [...$('tracks').children].find(e => e.dataset.id === s.id); if (o && !o.classList.contains('drag') && !o.classList.contains('out')) o.replaceWith(trackRow(s, store.get('best', {}))); }
+// slide a song to the left and it is gone (with an undo)
+(() => {
+  const ul = $('tracks'); let d = null, done = 0;
+  const move = x => { d.x = Math.min(0, x); d.s.style.transform = `translateX(${d.x}px)`; d.li.classList.toggle('sure', -d.x > d.w * 0.4); };
+  ul.addEventListener('pointerdown', e => { if (editing || picking || d || e.button) return; const li = e.target.closest('.item'), s = li && li.querySelector('.slide'); if (s && !li.classList.contains('out')) d = { li, s, id: e.pointerId, x0: e.clientX, y0: e.clientY, x: 0, w: li.offsetWidth, on: false, at: [[e.timeStamp, e.clientX]] }; });
+  ul.addEventListener('pointermove', e => {
+    if (!d || e.pointerId !== d.id) return; const dx = e.clientX - d.x0, dy = e.clientY - d.y0;
+    if (!d.on) { if (Math.abs(dy) > 9 && Math.abs(dy) > Math.abs(dx) || dx > 12) { d = null; return; } if (dx > -11 || -dx < 1.2 * Math.abs(dy)) return; d.on = true; d.li.classList.add('drag'); try { ul.setPointerCapture(d.id); } catch {} }
+    d.at.push([e.timeStamp, e.clientX]); if (d.at.length > 5) d.at.shift(); move(dx + 11);
+  });
+  const end = e => {
+    if (!d || e.pointerId !== d.id) return; const q = d; d = null; if (!q.on) return; done = performance.now(); const a = q.at[0], z = q.at[q.at.length - 1], v = (z[1] - a[1]) / Math.max(1, z[0] - a[0]);
+    q.li.classList.remove('drag'); const go = e.type === 'pointerup' && (-q.x > q.w * 0.4 && v < 0.35 || q.x < -50 && v < -0.55);
+    if (!go) { q.s.style.transform = ''; q.li.classList.remove('sure'); return; }
+    q.li.classList.add('sure', 'out'); q.s.style.transform = 'translateX(-105%)'; q.li.style.height = q.li.offsetHeight + 'px'; void q.li.offsetWidth; q.li.style.height = '0px'; setTimeout(() => deleteSongs([q.li.dataset.id]), 260);
+  };
+  for (const k of ['pointerup', 'pointercancel']) addEventListener(k, end);
+  ul.addEventListener('click', e => { if (performance.now() - done < 350) { e.stopPropagation(); e.preventDefault(); } }, true);
+})();
 function trackRow(s, best) {
-  const li = document.createElement('li'), b = document.createElement('button'); b.className = 'row'; const img = document.createElement('img'); img.alt = ''; img.loading = 'lazy'; cover(img, s);
-  const t = document.createElement('span'); t.className = 't'; const n = document.createElement('b'); n.textContent = s.title; const a = document.createElement('i'); a.textContent = s.artist; t.append(n, a); b.append(img, t); const r = document.createElement('span'); r.className = 'r';
+  const li = document.createElement('li'), b = document.createElement('button'); li.className = 'item'; li.dataset.id = s.id; b.className = 'row'; const img = document.createElement('img'); img.alt = ''; img.loading = 'lazy'; cover(img, s);
+  const t = document.createElement('span'); t.className = 't'; const n = document.createElement('b'); n.textContent = s.title; const a = document.createElement('i'); a.textContent = s.artist; t.append(n, a); if (editing) b.append(img, t); else b.append(t); const r = document.createElement('span'); r.className = 'r';
   if (editing) { const c = document.createElement('span'); c.className = 'tick2'; b.prepend(c); const on = marked.has(s.id); b.setAttribute('role', 'checkbox'); b.setAttribute('aria-checked', on); b.setAttribute('aria-label', s.title); r.textContent = s.dur ? fmtT(s.dur) : ''; b.onclick = () => { marked.has(s.id) ? marked.delete(s.id) : marked.add(s.id); b.setAttribute('aria-checked', marked.has(s.id)); renderSegs(); }; }
-  else if (s.lv !== LV) { li.className = 'locked'; r.textContent = s.err ? 'Can\'t read' : build.cur === s.id ? 'Listening' : 'In line'; b.disabled = true; }
+  else if (s.lv !== LV) { li.classList.add('locked'); r.textContent = s.err ? 'Can\'t read' : build.cur === s.id ? 'Listening' : build.next === s.id ? 'Next' : 'In line'; b.disabled = !!s.err || build.cur === s.id; b.onclick = () => { const was = byId(build.next); build.next = s.id; if (was) redraw(was); redraw(s); }; }
   else if (picking) { r.textContent = 'Record'; b.onclick = () => { picking = false; record(s); }; }
   else { const g = bestOf(best, s), q = ratesOf(s); if (g) { a.textContent = ''; const e = document.createElement('u'); e.textContent = g.grade + ' on ' + DIFF[g.d].label; a.append(e, s.artist); } if (q) { const v = q[LEVELS.indexOf(diff)], w = bandOf(v); const e = document.createElement('em'), m = document.createElement('small'); e.textContent = v; m.textContent = w[1]; r.append(e, m, meter(v)); } else r.textContent = s.bpm ? s.bpm + ' BPM' : ''; b.onclick = () => openSheet(s); b.setAttribute('aria-label', `${s.title}, ${s.artist}`); hold(b, () => { editing = true; marked.add(s.id); renderTracks(); }); }
-  b.append(r); li.append(b); return li;
+  b.append(r); if (editing) { li.append(b); return li; }
+  const sl = document.createElement('div'), p = document.createElement('button'); sl.className = 'slide'; p.className = 'art' + (preview.id === s.id ? ' on' : ''); p.dataset.id = s.id; p.setAttribute('aria-label', 'Hear ' + s.title); p.setAttribute('aria-pressed', preview.id === s.id);
+  p.append(img); p.insertAdjacentHTML('beforeend', PLAYSTOP); p.onclick = () => togglePreview(s); sl.append(p, b); li.append(sl); return li;
 }
 const levelOf = s => { const q = ratesOf(s); return q ? q[LEVELS.indexOf(diff)] : 99; };
 function renderTracks() {
@@ -116,12 +149,12 @@ function renderTracks() {
 }
 
 function openSheet(s) {
-  sheetSong = s; cover($('shCover'), s); $('shT').textContent = s.title; $('shA').textContent = s.artist + (s.dur ? ' · ' + fmtT(s.dur) : ''); $('shPrev').disabled = !!s.demo; $('shDel').classList.toggle('hidden', !!s.demo);
+  sheetSong = s; cover($('shCover'), s); showPreview(); $('shT').textContent = s.title; $('shA').textContent = s.artist + (s.dur ? ' · ' + fmtT(s.dur) : ''); $('shPrev').disabled = !!s.demo; $('shDel').classList.toggle('hidden', !!s.demo);
   const best = store.get('best', {}), box = $('shD'), rt = ratesOf(s); box.textContent = '';
   for (const d of ['easy', 'normal', 'hard', 'expert']) { const b = document.createElement('button'), r = best[s.id + '|' + d], ok = okBest(d, r); b.className = 'dif' + (d === diff ? ' on' : ''); const n = document.createElement('b'), i = document.createElement('i'); n.textContent = DIFF[d].label; i.textContent = ok ? 'Best ' + r.grade + ', ' + r.score.toLocaleString() : DIFF[d].sub; b.append(n, i); if (rt) { const v = rt[LEVELS.indexOf(d)], w = bandOf(v), m = document.createElement('span'), e = document.createElement('em'), q = document.createElement('small'); m.className = 'hard'; e.textContent = v; q.textContent = w[1]; m.append(e, q, meter(v)); b.append(m); b.setAttribute('aria-label', `${DIFF[d].label}, difficulty ${v} of 20, ${w[1]}`); } b.onclick = () => play(s, d); box.append(b); }
   $('sheet').classList.remove('hidden');
 }
-const closeSheet = () => { stopPreview(); $('sheet').classList.add('hidden'); };
+const closeSheet = () => { stopPreview(); sheetSong = null; $('sheet').classList.add('hidden'); };
 
 async function play(track, d) {
   closeSheet(); if (d) { diff = d; store.set('diff', d); }
@@ -144,9 +177,10 @@ function showResults(gm) {
 }
 
 // wiring
-const pickFiles = () => $('fileIn').click();
-$('addBtn').onclick = $('addBtn2').onclick = pickFiles;
-$('folderBtn').onclick = () => $('folderIn').click();
+const closeAdd = () => $('addSheet').classList.add('hidden');
+$('addBtn').onclick = $('addBtn2').onclick = () => { stopPreview(); $('addSheet').classList.remove('hidden'); };
+$('addSheet').onclick = e => { if (e.target === $('addSheet')) closeAdd(); }; $('addX').onclick = closeAdd;
+$('pickBtn').onclick = () => { closeAdd(); $('fileIn').click(); }; $('folderBtn').onclick = () => { closeAdd(); $('folderIn').click(); };
 for (const id of ['fileIn', 'folderIn']) $(id).onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) addFiles(fs); };
 addEventListener('dragover', e => { if ($('library').classList.contains('hidden')) return; e.preventDefault(); document.body.classList.add('dropping'); });
 addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('dropping'); });
@@ -178,7 +212,7 @@ $('offset').oninput = e => { settings.offset = +e.target.value; store.set('offse
 for (const [k, key] of [['taps', 'hitSounds'], ['shake', 'shake']]) { $(k).checked = settings[k]; $(k).onchange = e => { settings[k] = e.target.checked; store.set(key, settings[k]); }; }
 let settingsBack = 'library';
 function renderStorage() { const mb = songs.reduce((a, s) => a + (s.size || 0), 0) / 1048576; $('storeNote').textContent = `${songs.length} song${songs.length === 1 ? '' : 's'}, ${mb.toFixed(0)} MB on this device. Your music never leaves it.`; }
-$('gearBtn').onclick = () => { settingsBack = 'library'; renderStorage(); showScreen('settings'); };
+$('gearBtn').onclick = () => { stopPreview(); settingsBack = 'library'; renderStorage(); showScreen('settings'); };
 $('settingsDone').onclick = () => { showScreen(settingsBack); renderTracks(); };
 $('rebuildBtn').onclick = () => { songs.forEach(s => { if (!s.own) s.lv = 0; s.err = false; }); saveSongs(); showScreen('library'); renderTracks(); queueBuild(); };
 $('ownBtn').onclick = async () => { await chartsReady; if (!addOwn(true)) { dialog('They are all here', 'The built-in songs are at the end of your list.'); return; } showScreen('library'); renderTracks(); renderStatus(); };
@@ -187,20 +221,21 @@ showOffset();
 
 // Pick up new versions by itself: Safari and home-screen apps can hold on to
 // an old page, so compare with version.json and reload onto a fresh URL.
-const VERSION = 35;
+const VERSION = 36;
 async function checkVersion() {
   // also inside Slop Arcade, where the phone often resumes the old page instead of loading it again
-  if ((EMBED && window.top !== window) || build.busy || (game && game.state !== 'done')) return;
+  if ((EMBED && window.top !== window) || build.busy || adding.busy || bin.list || (game && game.state !== 'done')) return;
   try { const j = await (await fetch('version.json?t=' + Date.now(), { cache: 'no-store' })).json(); if (j.v > VERSION) location.replace(location.pathname + '?v=' + j.v); } catch {}
 }
 checkVersion();
-document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopPreview(); else checkVersion(); });
 
-if (!('webkitdirectory' in document.createElement('input')) || /iPhone|iPad|iPod/.test(navigator.userAgent)) $('folderBtn').classList.add('hidden');
-$('isPhone').classList.toggle('hidden', !/iPhone|iPad|iPod|Android/.test(navigator.userAgent));
-$('isComputer').classList.toggle('hidden', /iPhone|iPad|iPod|Android/.test(navigator.userAgent));
+// iPhones can hand over a whole folder since iOS 18.4
+{ const m = /(?:iPhone|iPad|iPod).*? OS (\d+)_(\d+)/.exec(navigator.userAgent); $('folderBtn').classList.toggle('hidden', !('webkitdirectory' in document.createElement('input')) || !!m && +m[1] + m[2] / 100 < 18.04); }
+for (const e of document.querySelectorAll('.isPhone')) e.classList.toggle('hidden', !/iPhone|iPad|iPod|Android/.test(navigator.userAgent));
+for (const e of document.querySelectorAll('.isComputer')) e.classList.toggle('hidden', /iPhone|iPad|iPod|Android/.test(navigator.userAgent));
 emptyBin(); showScreen('library'); renderTracks(); queueBuild(); setTimeout(getWorld, 60); chartsReady.then(() => { rated.clear(); if (addOwn()) renderStatus(); if (!$('library').classList.contains('hidden')) renderTracks(); setTimeout(rateRest, 400); });
 
 // a small hook for automated tests
-window.__ll = { plan, unpackChart, get charts() { return charts; }, LV, VERSION, idb, store, packLevel, readID3, fromName, addFiles, get songs() { return songs; }, get game() { return game; }, get world() { return world; }, play, chartFor, chartShift, record, takeCode, openTake, openSheet, showResults, paint, quit, DEMO, Ride, startGame, stageHome, ratesOf, rateRest, deleteSongs, emptyBin, set still(v) { still = v; } };
+window.__ll = { plan, unpackChart, get charts() { return charts; }, LV, VERSION, idb, store, packLevel, readID3, fromName, addFiles, get songs() { return songs; }, get game() { return game; }, get world() { return world; }, play, chartFor, chartShift, record, takeCode, openTake, openSheet, showResults, paint, quit, DEMO, Ride, startGame, stageHome, ratesOf, rateRest, deleteSongs, emptyBin, openZip, adding, build, preview, set still(v) { still = v; } };
 })();

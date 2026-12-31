@@ -45,7 +45,7 @@ class Game {
       }
     } catch (e) { $('loading').classList.add('hidden'); if (this.state === 'done') return; await dialog('Couldn\'t load this song', this.track.own ? 'It downloads the first time you play it, so you need to be online once.' : 'Try adding the file again.'); return quit(); }
     if (this.state === 'done') return;
-    this.period = an.period; this.phase = an.phase; this.bpm = an.bpm; this.energy = an.energy || null;
+    this.period = an.period; this.phase = an.phase; this.bpm = an.bpm; this.energy = an.energy || loudness(buffer);
     await chartsReady;
     const mc = chartFor(this.track);
     if (mc) this.shift = chartShift(buffer, mc.ref);

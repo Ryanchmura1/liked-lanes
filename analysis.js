@@ -325,5 +325,5 @@ function chart(an, diff, startMs) {
   return notes.filter(n => { if (n.time <= busy[n.lane]) return false; if (n.len) busy[n.lane] = n.time + n.len + 60; return true; });
 }
 
-window.LLAnalysis = { decode, analyze, analyzeSamples, chart, gridT, beatAt, LEVELS, SR };
+window.LLAnalysis = { decode, mono, analyze, analyzeSamples, chart, gridT, beatAt, LEVELS, SR };
 })();

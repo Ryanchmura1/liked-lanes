@@ -54,10 +54,11 @@ function dialog(title, text, yes) {
 const idb = (() => {
   let dbp = null; const mem = new Map();
   const open = () => dbp || (dbp = new Promise((ok, no) => { const r = indexedDB.open('liked-lanes-songs', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }));
-  const run = (mode, fn) => open().then(db => new Promise((ok, no) => { const tx = db.transaction('kv', mode); const req = fn(tx.objectStore('kv')); tx.oncomplete = () => ok(req && req.result); tx.onerror = () => no(tx.error); }));
+  const run = (mode, fn) => open().then(db => new Promise((ok, no) => { const tx = db.transaction('kv', mode); const req = fn(tx.objectStore('kv')); tx.oncomplete = () => ok(req && req.result); tx.onerror = tx.onabort = () => no(tx.error || (req && req.error)); }));
   return {
     get: k => run('readonly', st => st.get(k)).then(v => v === undefined ? mem.get(k) : v).catch(() => mem.get(k)),
     set: (k, v) => run('readwrite', st => st.put(v, k)).catch(() => { mem.set(k, v); }),
+    put: (k, v) => run('readwrite', st => st.put(v, k)),   // tells when the phone is full
     del: k => { mem.delete(k); return run('readwrite', st => st.delete(k)).catch(() => {}); },
   };
 })();
@@ -115,27 +116,26 @@ function fromName(name) {
   return i > 0 ? { artist: base.slice(0, i).trim(), title: base.slice(i + 3).trim() } : { title: base };
 }
 
+// Pictures in music files can be 3000 pixels wide. The list and the song page need
+// a few hundred, and 200 big ones would fill a phone's memory.
+async function shrink(blob) {
+  try {
+    const im = await createImageBitmap(blob), k = 360 / Math.min(im.width, im.height); if (k >= 1 && blob.size < 9e4) return blob;
+    const c = document.createElement('canvas'), q = Math.min(1, k); c.width = Math.round(im.width * q); c.height = Math.round(im.height * q); const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(im, 0, 0, c.width, c.height); im.close && im.close();
+    return await new Promise(ok => c.toBlob(b => ok(b && b.size < blob.size ? b : blob), 'image/jpeg', 0.84));
+  } catch { return blob; }
+}
 // cover pictures as object URLs, made once
 const coverURL = new Map();
 async function coverOf(s) {
   if (!s.cover) return '';
   if (coverURL.has(s.id)) return coverURL.get(s.id);
-  const b = await idb.get('c:' + s.id); const u = b ? URL.createObjectURL(b) : '';
+  let b = await idb.get('c:' + s.id); if (b && b.size > 9e4) { b = await shrink(b); await idb.set('c:' + s.id, b); } const u = b ? URL.createObjectURL(b) : '';
   coverURL.set(s.id, u); return u;
 }
 
-// Levels built ahead of time for Ryan's own songs (notes only, no audio):
-// a file added on a new device that matches one is ready at once.
-let hosted = null;
-const loadHosted = () => hosted || (hosted = (EMBED ? Promise.resolve(null) : fetch('levels.json?v=' + VERSION_HOSTED).then(r => r.ok ? r.json() : null)).then(j => (j && j.lv === LV ? j.songs : [])).catch(() => []));
-const VERSION_HOSTED = 21;
 const ON_KEYS = ['t', 's', 'low', 'high', 'bright', 'pitch', 'sus'];
 const packLevel = l => ({ ...l, onsets: l.onsets.map(o => ON_KEYS.map(k => o[k])) });
-const unpackLevel = l => ({ ...l, onsets: l.onsets.map(a => Object.fromEntries(ON_KEYS.map((k, i) => [k, a[i]]))) });
-async function hostedFor(s) {
-  const list = await loadHosted();
-  return list.find(h => h.id === s.id) || list.find(h => h.size === s.size && Math.abs(h.size) > 0) || list.find(h => norm(h.title) === norm(s.title) && norm(h.artist) === norm(s.artist)) || null;
-}
 
 // Beat maps made ahead of time for Ryan's songs (tools/melody: separated drums,
 // bass, voice and instruments -> groove.js). Notes only, no audio. A song that
@@ -159,7 +159,9 @@ async function audioOf(s) {
   const r = await fetch(s.own); if (!r.ok) throw new Error('offline'); b = await r.blob(); if (b.size < 1e5) throw new Error('offline');
   if (byId(s.id)) { try { await idb.set('a:' + s.id, b); s.size = b.size; saveSongs(); } catch {} } return b;
 }
-const beatsOf = async s => { if (!s.own) return idb.get('l:' + s.id); await chartsReady; const c = chartFor(s); return c && { bpm: c.bpm, period: c.period, phase: c.phase, energy: c.energy.map(v => v / 99), onsets: [] }; };
+const beatsOf = async s => { const l = !s.own && await idb.get('l:' + s.id); if (l) return l; await chartsReady; const c = chartFor(s); return c && { bpm: c.bpm, period: c.period, phase: c.phase, energy: c.energy ? c.energy.map(v => v / 99) : null, onsets: [] }; };
+// how loud the song is, 30 times a second, for the lights
+function loudness(buf) { const x = buf.getChannelData(0), w = buf.sampleRate / 30, n = Math.floor(x.length / w), e = new Array(n); for (let i = 0; i < n; i++) { let m = 0, k = 0; for (let j = Math.floor(i * w), z = j + w; j < z; j += 8) { m += x[j] * x[j]; k++; } e[i] = Math.sqrt(m / k); } const top = [...e].sort((a, b) => a - b)[Math.floor(n * 0.98)] || 1; return e.map(v => Math.min(1, v / top)); }
 // Browsers trim the silent start of an MP3 differently (up to ~50 ms). Each
 // chart carries the loudness outline (1 ms steps) of a stretch with sharp
 // attacks; find where this device's decoding has it and return the shift in ms.
@@ -184,79 +186,150 @@ function chartShift(buffer, ref) {
 
 const AUDIO_RE = /\.(mp3|m4a|aac|wav|flac|ogg|oga|opus|aif|aiff|caf|mp4)$/i;
 const isAudio = f => (f.type && f.type.startsWith('audio/')) || AUDIO_RE.test(f.name);
-async function addFiles(files) {
-  files = [...files].filter(isAudio);
-  if (!files.length) { dialog('No songs found', 'Pick music files like MP3 or M4A.'); return; }
-  let added = 0, dup = 0;
-  for (const f of files) {
-    const id = 's' + hashStr(f.name + '|' + f.size).toString(36);
-    if (byId(id)) { dup++; continue; }
-    let tags = null;
-    try { const head = new Uint8Array(await f.slice(0, 10).arrayBuffer()); if (head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33) { const sz = (head[6] & 127) << 21 | (head[7] & 127) << 14 | (head[8] & 127) << 7 | (head[9] & 127); tags = readID3(new Uint8Array(await f.slice(0, 10 + sz).arrayBuffer())); } } catch {}
-    const fn = fromName(f.name), t = tags || {};
-    const s = { id, title: t.title || fn.title, artist: (t.artist || fn.artist || 'Unknown artist').replace(/\s*\/\s*/g, ', '), album: t.album || '', genre: t.genre || '', dur: 0, bpm: 0, added: Date.now() + added, cover: false, lv: 0, file: f.name, size: f.size };
-    try {
-      await idb.set('a:' + id, f);
-      if (t.pic) { await idb.set('c:' + id, t.pic); s.cover = true; }
-      const h = await hostedFor(s);
-      if (h) { await idb.set('l:' + id, { lv: LV, ...unpackLevel(h.level) }); s.lv = LV; s.bpm = h.bpm; s.dur = h.dur; }
-    } catch { continue; }
-    songs.unshift(s); added++;
+/* Adding: any number of files, whole folders, or zip files with songs in them. One
+   song at a time is copied in and saved, so stopping halfway loses nothing: add the
+   same zip again and only the missing ones go in. */
+const isZip = f => /\.zip$/i.test(f.name) || /zip/.test(f.type || '');
+const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', aif: 'audio/aiff', aiff: 'audio/aiff', caf: 'audio/x-caf' };
+const bytesOf = async (f, a, b) => new DataView(await f.slice(a, b).arrayBuffer());
+// the songs inside a zip, read from its table of contents; nothing is unpacked yet
+async function openZip(f) {
+  const n = f.size, t0 = Math.max(0, n - 65557), tail = await bytesOf(f, t0, n); let e = tail.byteLength - 22;
+  while (e >= 0 && tail.getUint32(e, true) !== 0x06054b50) e--; if (e < 0) throw new Error('zip');
+  let count = tail.getUint16(e + 10, true), size = tail.getUint32(e + 12, true), at = tail.getUint32(e + 16, true);
+  if (count === 0xffff || size === 0xffffffff || at === 0xffffffff) {   // over 4 GB
+    if (e < 20 || tail.getUint32(e - 20, true) !== 0x07064b50) throw new Error('zip');
+    const p = Number(tail.getBigUint64(e - 12, true)), h = await bytesOf(f, p, p + 56); if (h.getUint32(0, true) !== 0x06064b50) throw new Error('zip');
+    count = Number(h.getBigUint64(32, true)); size = Number(h.getBigUint64(40, true)); at = Number(h.getBigUint64(48, true));
   }
-  saveSongs(); renderTracks(); queueBuild();
-  if (dup && !added) $('libStatus').textContent = 'Those songs are already in your list.';
+  if (at + size > n) throw new Error('zip');
+  const d = await bytesOf(f, at, at + size), out = []; let p = 0;
+  for (let i = 0; i < count && p + 46 <= d.byteLength && d.getUint32(p, true) === 0x02014b50; i++) {
+    const flag = d.getUint16(p + 8, true), how = d.getUint16(p + 10, true), nl = d.getUint16(p + 28, true), xl = d.getUint16(p + 30, true), cl = d.getUint16(p + 32, true);
+    let cs = d.getUint32(p + 20, true), us = d.getUint32(p + 24, true), off = d.getUint32(p + 42, true); const raw = new Uint8Array(d.buffer, p + 46, nl);
+    for (let q = p + 46 + nl; q + 4 <= p + 46 + nl + xl;) { const id = d.getUint16(q, true), l = d.getUint16(q + 2, true); if (id === 1) { let z = q + 4; const big = () => { const v = Number(d.getBigUint64(z, true)); z += 8; return v; }; if (us === 0xffffffff) us = big(); if (cs === 0xffffffff) cs = big(); if (off === 0xffffffff) off = big(); } q += 4 + l; }
+    let name; try { name = new TextDecoder('utf-8', { fatal: true }).decode(raw); } catch { name = new TextDecoder('latin1').decode(raw); }
+    p += 46 + nl + xl + cl; const base = name.split('/').pop();
+    if (/(^|\/)__MACOSX\//.test(name) || base[0] === '.' || !AUDIO_RE.test(base) || flag & 1 || (how && how !== 8)) continue;
+    out.push({ name: base, size: us, get: async () => {
+      const h = await bytesOf(f, off, off + 30); if (h.getUint32(0, true) !== 0x04034b50) throw new Error('zip');
+      const from = off + 30 + h.getUint16(26, true) + h.getUint16(28, true), part = f.slice(from, from + cs), type = MIME[base.split('.').pop().toLowerCase()] || '';
+      const buf = how ? await new Response(part.stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer() : await part.arrayBuffer();
+      if (buf.byteLength !== us) throw new Error('zip'); return new Blob([buf], { type });
+    } });
+  }
+  return out;
 }
+const idOf = (name, size) => 's' + hashStr(name + '|' + size).toString(36);
+// a Mac and a phone can write the same accent in two ways
+const idsOf = (name, size) => [...new Set([name, name.normalize('NFC'), name.normalize('NFD')])].map(n => idOf(n, size));
+// the same song from another file; not for songs without an artist
+const keyOf = s => { const c = v => (v || '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim(), a = c(s.artist); return a && a !== 'unknown artist' ? c(s.title) + '|' + a : ''; };
+const adding = { busy: false, q: [], n: 0, at: 0 };
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+async function addFiles(files, again) {
+  files = [...files]; const list = [], bad = [];
+  if (files.some(isZip)) { $('libStatus').textContent = 'Opening the zip'; }
+  for (const f of files) { if (isZip(f)) { try { list.push(...await openZip(f)); } catch (e) { bad.push(f.name); } } else if (isAudio(f) && f.name[0] !== '.') list.push({ name: f.name, size: f.size, get: f.wrapped ? f.wrapped.get : async () => f }); }
+  if (!list.length) { renderStatus(); dialog(bad.length ? 'Couldn\'t open that zip' : 'No songs found', bad.length ? 'It may still be downloading, or be damaged. Try making it again.' : 'Pick a zip, a folder or music files like MP3 or M4A.'); return; }
+  adding.q.push(...list); adding.n += list.length; if (adding.busy) return;
+  adding.busy = true; awake(); await chartsReady; let added = 0, dup = 0, broken = 0, full = false, drawn = 0; const left = [], bulk = !again && list.length > 3, gone = store.get('gone', []), goneId = new Set(gone.map(g => g[0])), goneKey = new Set(gone.map(g => g[1]).filter(Boolean)), have = new Set(songs.map(s => s.id)), keys = new Set(songs.map(keyOf).filter(Boolean)), back = new Set();
+  const draw = now => { if (game && game.state !== 'done') return; if (now || performance.now() - drawn > 1500) { renderTracks(); drawn = performance.now(); } else renderStatus(); };
+  while (adding.q.length) {
+    while (game && game.state !== 'done') await sleep(500);
+    const e = adding.q.shift(); adding.at++; const ids = idsOf(e.name, e.size), id = ids[0];
+    if (ids.some(i => have.has(i) || byId(i))) { dup++; continue; }
+    if (bulk && ids.some(i => goneId.has(i))) { left.push(e); continue; }
+    renderStatus();
+    try {
+      const f = await e.get(); let tags = null;
+      try { const head = new Uint8Array(await f.slice(0, 10).arrayBuffer()); if (head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33) { const sz = (head[6] & 127) << 21 | (head[7] & 127) << 14 | (head[8] & 127) << 7 | (head[9] & 127); tags = readID3(new Uint8Array(await f.slice(0, 10 + sz).arrayBuffer())); } } catch {}
+      const fn = fromName(e.name.normalize('NFC')), t = tags || {};
+      const s = { id, title: t.title || fn.title, artist: (t.artist || fn.artist || 'Unknown artist').replace(/\s*\/\s*/g, ', '), album: t.album || '', genre: t.genre || '', dur: 0, bpm: 0, added: Date.now() + added, cover: false, lv: 0, file: e.name, size: e.size }, k = keyOf(s);
+      if (k && keys.has(k)) { dup++; continue; } if (bulk && k && goneKey.has(k)) { left.push(e); continue; }
+      try { await idb.put('a:' + id, f); } catch (x) { if (x && /quota|space/i.test(x.name + x.message)) { full = true; adding.q.unshift(e); break; } await idb.set('a:' + id, f); }
+      if (t.pic) { await idb.set('c:' + id, await shrink(t.pic)); s.cover = true; }
+      songs.unshift(s); have.add(id); if (k) keys.add(k); back.add(id); if (k) back.add(k); added++; ready(s); saveSongs(); draw(); queueBuild();
+    } catch { broken++; }
+  }
+  const rest = adding.q.length; adding.q.length = 0; adding.n = adding.at = 0; adding.busy = false;
+  if (back.size) store.set('gone', store.get('gone', []).filter(g => !back.has(g[0]) && !back.has(g[1])));
+  draw(true); renderStatus(); queueBuild(); awake();
+  if (full) { dialog('This phone is full', `${plural(added, 'song')} went in and ${rest} did not fit. Free up some space, then add the same files again: only the missing ones go in.`); return; }
+  if (left.length && !added) { if (await dialog(left.length === 1 ? 'You deleted this song before' : `You deleted these ${left.length} songs before`, 'Do you want to add them again?', 'Add them')) addList(left); return; }
+  const say = [added ? `Added ${plural(added, 'song')}` : 'Nothing new']; if (dup) say.push(`${dup} already here`); if (left.length) say.push(`${left.length} you deleted left out`); if (broken) say.push(`${broken} couldn't be read`); if (bad.length) say.push(`${plural(bad.length, 'zip')} couldn't be opened`);
+  if (say.length > 1 || list.length > 3) toast(say.join(', '));
+}
+const addList = list => { adding.q.length = 0; addFiles(list.map(e => ({ name: e.name, size: e.size, type: 'audio/x', wrapped: e })), true); };
+// keep the screen on while songs are being added and listened to
+let lock = null;
+async function awake() { const on = adding.busy || build.busy; try { if (on && !lock && navigator.wakeLock && !document.hidden) { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); } else if (!on && lock) { const l = lock; lock = null; await l.release(); } } catch { lock = null; } }
+document.addEventListener('visibilitychange', () => { if (!document.hidden) awake(); });
 /* Deleting: the songs leave the list at once and can come back for a few seconds.
    The files, levels and scores go when that time is up, or the next time the app opens. */
 const bin = { list: null, timer: 0 };
 function deleteSongs(ids) {
-  const set = new Set(ids); emptyBin(); bin.list = songs.map((s, i) => [i, s]).filter(q => set.has(q[1].id)); if (!bin.list.length) return;
-  songs = songs.filter(s => !set.has(s.id)); store.set('trash', [...new Set([...store.get('trash', []), ...set])]); saveSongs(); renderTracks();
-  const n = bin.list.length; toast(n === 1 ? `Deleted "${bin.list[0][1].title}"` : `Deleted ${n} songs`, undoDelete); bin.timer = setTimeout(emptyBin, 8000);
+  const set = new Set(ids), out = songs.map((s, i) => [i, s]).filter(q => set.has(q[1].id)); if (!out.length) return; if (set.has(preview.id)) stopPreview();
+  bin.list = [...(bin.list || []), out];       // several in a row come back with one undo
+  songs = songs.filter(s => !set.has(s.id)); store.set('trash', [...new Set([...store.get('trash', []), ...set])]); saveSongs();
+  if (out.length < 10) store.set('gone', [...store.get('gone', []), ...out.filter(q => !q[1].own).map(q => [q[1].id, keyOf(q[1])])].slice(-2000));   // stays away when a whole folder is added again
+  renderTracks(); clearTimeout(bin.timer);
+  const n = bin.list.reduce((a, l) => a + l.length, 0); toast(n === 1 ? `Deleted "${out[0][1].title}"` : `Deleted ${n} songs`, undoDelete); bin.timer = setTimeout(emptyBin, 8000);
 }
-function undoDelete() { if (!bin.list) return; clearTimeout(bin.timer); for (const [i, s] of bin.list) if (!songs.some(q => q.id === s.id)) songs.splice(Math.min(i, songs.length), 0, s); bin.list = null; store.set('trash', []); saveSongs(); renderTracks(); queueBuild(); }
+function undoDelete() {
+  if (!bin.list) return; clearTimeout(bin.timer); const back = new Set();
+  for (const out of bin.list.reverse()) for (const [i, s] of out) if (!byId(s.id)) { songs.splice(Math.min(i, songs.length), 0, s); back.add(s.id); }
+  bin.list = null; store.set('trash', []); store.set('gone', store.get('gone', []).filter(g => !back.has(g[0]))); saveSongs(); renderTracks(); queueBuild();
+}
 async function emptyBin() {
   clearTimeout(bin.timer); bin.list = null; const gone = store.get('trash', []).filter(id => !songs.some(s => s.id === id)); if (!gone.length) { store.set('trash', []); return; } toast('');
   const best = store.get('best', {}); for (const k of Object.keys(best)) if (gone.includes(k.split('|')[0])) delete best[k]; store.set('best', best);
   for (const id of gone) { if (songs.some(s => s.id === id)) continue; const u = coverURL.get(id); if (u) URL.revokeObjectURL(u); coverURL.delete(id); for (const k of ['a:', 'l:', 'c:', 'r:']) await idb.del(k + id); }
   store.set('trash', store.get('trash', []).filter(id => !gone.includes(id)));
 }
-function toast(text, undo) { const e = $('toast'); e.classList.toggle('on', !!text); if (!text) return; e.firstChild.textContent = text; e.lastChild.onclick = () => { e.classList.remove('on'); undo(); }; }
+let toasted = 0;
+function toast(text, undo) { const e = $('toast'); clearTimeout(toasted); e.classList.toggle('on', !!text); if (!text) return; e.firstChild.textContent = text; e.classList.toggle('plain', !undo); if (!undo) toasted = setTimeout(() => e.classList.remove('on'), 6000); e.lastChild.onclick = () => { e.classList.remove('on'); undo(); }; }
 
-// Silent level building: one song at a time, decoded and analyzed here.
-// Nothing is played. Rows stay grey until their level is ready.
-const build = { busy: false, cur: null };
+// Silent level building: one song at a time. The listening runs beside the page, so
+// the list stays smooth, and it waits while a level is being played. Songs with a
+// ready-made map need none of it.
+const build = { busy: false, cur: null, next: null };
 const needsBuild = s => s.lv !== LV && !s.err && !s.own;
+function ready(s) { const c = chartFor(s); if (!c) return false; s.lv = LV; s.bpm = c.bpm; s.dur = c.dur; return true; }
+let ear = null;
+function listen(x) {      // samples in, the level data and its difficulty out
+  return new Promise((ok, no) => {
+    if (ear === false) return no(); if (!ear) ear = new Worker('listen-36.js');
+    ear.onmessage = e => e.data ? ok(e.data) : no(); ear.onerror = () => { ear = false; no(); }; ear.postMessage(x, [x.buffer]);
+  });
+}
 async function queueBuild() {
-  if (build.busy) return; build.busy = true;
-  renderStatus();
-  let s;
-  while ((s = songs.find(needsBuild))) {
-    build.cur = s.id; renderTracks(); renderStatus();
+  if (build.busy) return; build.busy = true; await chartsReady; let any = false;
+  for (const s of songs) if (needsBuild(s) && ready(s)) any = true; if (any) { saveSongs(); if (!(game && game.state !== 'done')) renderTracks(); }
+  renderStatus(); awake(); let s;
+  while ((s = songs.find(q => q.id === build.next && needsBuild(q)) || songs.find(needsBuild))) {
+    while (game && game.state !== 'done') await sleep(600);
+    if (!byId(s.id)) continue;
+    build.cur = s.id; redraw(s); renderStatus();
     try {
-      // a ready-made level for this song? then nothing to build
-      const h = await hostedFor(s);
-      if (h) { await idb.set('l:' + s.id, { lv: LV, ...unpackLevel(h.level) }); s.lv = LV; s.bpm = h.bpm; s.dur = h.dur; throw 'done'; }
-      const blob = await idb.get('a:' + s.id);
-      if (!blob) throw new Error('missing');
-      const buf = await LLAnalysis.decode(await blob.arrayBuffer());
-      await sleep(20);
-      const an = LLAnalysis.analyze(buf);
+      const blob = await idb.get('a:' + s.id); if (!blob) throw new Error('missing');
+      const buf = await LLAnalysis.decode(await blob.arrayBuffer()), x = LLAnalysis.mono(buf); let an, rate;
+      try { ({ an, rate } = await listen(new Float32Array(x))); } catch (e) { if (e) console.warn(e); await sleep(20); an = LLAnalysis.analyzeSamples(x); }
       const r1 = v => Math.round(v * 10) / 10, r3 = v => Math.round(v * 1000) / 1000;
       await idb.set('l:' + s.id, { lv: LV, bpm: an.bpm, period: an.period, phase: an.phase, warp: an.warp, duration: an.duration,
         energy: an.energy.map(r3), onsets: an.onsets.map(o => ({ t: r1(o.t), s: r3(o.s), low: r3(o.low), high: r3(o.high), bright: r3(o.bright), pitch: r3(o.pitch), sus: Math.round(o.sus) })) });
-      s.lv = LV; s.bpm = Math.round(an.bpm); s.dur = Math.round(an.duration);
-    } catch (e) { if (e !== 'done') s.err = true; }
-    saveSongs(); build.cur = null; renderTracks(); renderStatus();
-    await sleep(60);
+      s.lv = LV; s.bpm = Math.round(an.bpm); s.dur = Math.round(an.duration); if (rate) s.rate = [RV, ...rate];
+    } catch (e) { s.err = true; }
+    saveSongs(); build.cur = null; redraw(s); renderStatus();
+    await sleep(30);
   }
-  build.busy = false; renderStatus(); rateRest();
+  build.busy = false; awake(); if (!(game && game.state !== 'done')) renderTracks(); rateRest();
 }
 function renderStatus() {
   const n = songs.length, ready = songs.filter(s => s.lv === LV).length;
-  $('prepBar').classList.toggle('hidden', !build.busy);
-  $('prepBar').firstChild.style.width = (n ? ready / n * 100 : 0) + '%';
-  $('libStatus').textContent = !n ? '' : build.busy ? `Listening to your songs. ${ready} of ${n} ready` : `${n} song${n === 1 ? '' : 's'}` + (songs.some(s => s.err) ? `, ${songs.filter(s => s.err).length} couldn't be read` : '');
+  const wait = build.busy && ready < n; $('prepBar').classList.toggle('hidden', !wait && !adding.busy);
+  $('prepBar').firstChild.style.width = (adding.busy ? adding.at / Math.max(1, adding.n) * 100 : n ? ready / n * 100 : 0) + '%';
+  if (!editing) $('libStatus').textContent = adding.busy ? `Adding ${adding.at} of ${adding.n}` : !n ? '' : wait ? `Listening to your songs. ${ready} of ${n} ready` : `${n} song${n === 1 ? '' : 's'}` + (songs.some(s => s.err) ? `, ${songs.filter(s => s.err).length} couldn't be read` : '');
   $('empty').classList.toggle('hidden', songs.some(s => !s.own)); $('tracks')[n ? 'after' : 'before']($('empty'));
   for (const id of ['libTools', 'editBtn', 'demoBtn2']) $(id).classList.toggle('hidden', n === 0); $('demoBtn').classList.toggle('hidden', n > 0);
   if (!n && editing) { editing = false; renderSegs(); }
@@ -408,7 +481,7 @@ class Ride {
     const mc = chartFor(this.track); let lv, parts, per, ph;
     if (mc) { this.shift = chartShift(buffer, mc.ref); lv = unpackChart(mc.levels[this.diff]); parts = mc.parts; per = mc.period; ph = mc.phase; }
     else { const m = this.track.demo ? (DEMO.map || (DEMO.map = TTGroove.build(TTGroove.hear(an, LLAnalysis.gridT, LLAnalysis.beatAt)))) : TTGroove.build(TTGroove.hear(an, LLAnalysis.gridT, LLAnalysis.beatAt)); lv = m[this.diff]; parts = m.parts; per = an.period; ph = an.phase; }
-    this.duration = buffer.duration * 1000; this.energy = an.energy || null; this.period = 60000 / per >= 152 ? per * 2 : per; this.phase = ph + this.shift;
+    this.duration = buffer.duration * 1000; this.energy = an.energy || loudness(buffer); this.period = 60000 / per >= 152 ? per * 2 : per; this.phase = ph + this.shift;
     // twelve metres go by every bar, so arches and lamps pass in time
     const [env, seed] = placeOf(this.track); w.build(env, seed); const p0 = parts.length > 1 ? parts[1][0] : ph; 
     // the road and the notes on it move at one speed: as fast as the level wants, and so that a bar is a round number of rooms
@@ -551,7 +624,7 @@ class Game {
       }
     } catch (e) { $('loading').classList.add('hidden'); if (this.state === 'done') return; await dialog('Couldn\'t load this song', this.track.own ? 'It downloads the first time you play it, so you need to be online once.' : 'Try adding the file again.'); return quit(); }
     if (this.state === 'done') return;
-    this.period = an.period; this.phase = an.phase; this.bpm = an.bpm; this.energy = an.energy || null;
+    this.period = an.period; this.phase = an.phase; this.bpm = an.bpm; this.energy = an.energy || loudness(buffer);
     await chartsReady;
     const mc = chartFor(this.track);
     if (mc) this.shift = chartShift(buffer, mc.ref);
@@ -774,25 +847,34 @@ const tempoOf = s => !s.bpm ? 'Getting ready' : s.bpm < 95 ? 'Chill, under 95 BP
 const artistKey = s => { const a = (s.artist || '?').replace(/^\$/, 'S').trim(); const c = a[0].toUpperCase(); return /[A-Z]/.test(c) ? c : '#'; };
 function renderSegs() {
   document.querySelectorAll('#groupSeg button').forEach(b => { b.classList.toggle('on', b.dataset.g === groupBy); b.setAttribute('aria-checked', b.dataset.g === groupBy); });
-  $('editBtn').textContent = editing || picking ? 'Done' : 'Select'; $('library').classList.toggle('sel', editing);
+  $('editBtn').textContent = editing || picking ? 'Done' : 'Select'; $('library').classList.toggle('sel', editing); $('toast').classList.toggle('up', editing);
   $('allBtn').classList.toggle('hidden', !editing); $('pickBar').classList.toggle('hidden', !editing); if (!editing) marked.clear(); for (const id of marked) if (!songs.some(s => s.id === id)) marked.delete(id);
   const n = marked.size, all = shown(); $('delBtn').disabled = !n; $('delBtn').textContent = n ? `Delete ${n} song${n === 1 ? '' : 's'}` : 'Pick the songs to delete'; $('allBtn').textContent = n && all.every(s => marked.has(s.id)) ? 'Select none' : 'Select all'; if (editing) $('libStatus').textContent = n + ' selected';
 }
 
-// hear a song from its sheet
+// hear a song: tap its picture in the list or on its page
 const preview = { audio: null, id: null, url: '' };
+const QUIET = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+function showPreview() {
+  const on = !!sheetSong && preview.id === sheetSong.id; $('shPrev').classList.toggle('on', on); $('shPrev').setAttribute('aria-label', on ? 'Stop' : 'Hear the song');
+  for (const e of document.querySelectorAll('#tracks .art')) { const o = e.dataset.id === preview.id; e.classList.toggle('on', o); e.setAttribute('aria-pressed', o); if (!o) e.style.removeProperty('--p'); }
+}
 function stopPreview() {
   if (preview.audio) preview.audio.pause(); preview.id = null;
   if (preview.url) { URL.revokeObjectURL(preview.url); preview.url = ''; }
-  $('shPrev').classList.remove('on'); $('shPrev').setAttribute('aria-label', 'Hear the song');
+  showPreview();
 }
 async function togglePreview(s) {
-  if (preview.id === s.id) { stopPreview(); return; } stopPreview(); preview.id = s.id; $('shPrev').classList.add('on'); $('shPrev').setAttribute('aria-label', 'Stop');
-  const blob = await audioOf(s).catch(() => null); if (preview.id !== s.id || !blob) { if (!blob) stopPreview(); return; }
-  if (!preview.audio) { preview.audio = new Audio(); preview.audio.addEventListener('ended', stopPreview); }
-  preview.url = URL.createObjectURL(blob); preview.audio.src = preview.url;
-  preview.audio.addEventListener('loadedmetadata', () => { if (preview.audio.duration > 60) preview.audio.currentTime = preview.audio.duration * 0.3; }, { once: true });
-  preview.audio.play().catch(stopPreview);
+  if (preview.id === s.id) { stopPreview(); return; } stopPreview(); preview.id = s.id; showPreview(); setAudioSession('playback');
+  if (!preview.audio) {
+    const a = preview.audio = new Audio(); a.addEventListener('ended', () => { if (preview.url) stopPreview(); });
+    a.addEventListener('loadedmetadata', () => { if (preview.url && a.duration > 60) a.currentTime = a.duration * 0.3; });
+    a.addEventListener('timeupdate', () => { if (preview.url && a.duration) for (const e of document.querySelectorAll('#tracks .art.on')) e.style.setProperty('--p', a.currentTime / a.duration); });
+    a.src = QUIET; a.play().catch(() => {});      // started inside the tap, so the phone lets it play the song a moment later
+  }
+  const blob = await audioOf(s).catch(() => null); if (preview.id !== s.id) return; if (!blob) { stopPreview(); if (s.own) toast('You need to be online the first time'); return; }
+  preview.url = URL.createObjectURL(blob); preview.audio.src = preview.url; const u = preview.url;
+  preview.audio.play().catch(() => { if (preview.url === u) stopPreview(); });
 }
 const NOTE = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff66" stroke-width="1.4"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>');
 // covers for the built-in songs: a few plain shapes each
@@ -820,14 +902,38 @@ async function rateRest() {
 }
 // keep a finger on a song to start selecting
 function hold(b, f) { let t = 0, x = 0, y = 0; const no = () => clearTimeout(t); b.addEventListener('pointerdown', e => { x = e.clientX; y = e.clientY; no(); t = setTimeout(() => { b.onclick = null; f(); }, 520); }); b.addEventListener('pointermove', e => { if (Math.hypot(e.clientX - x, e.clientY - y) > 9) no(); }); for (const k of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(k, no); b.addEventListener('contextmenu', e => e.preventDefault()); }
+const PLAYSTOP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="p" d="M9 6.5v11l9-5.5z"/><path class="s" d="M7.5 7.5h9v9h-9z"/></svg>';
+// one row anew, without touching the other two hundred
+function redraw(s) { if ($('library').classList.contains('hidden')) return; const o = [...$('tracks').children].find(e => e.dataset.id === s.id); if (o && !o.classList.contains('drag') && !o.classList.contains('out')) o.replaceWith(trackRow(s, store.get('best', {}))); }
+// slide a song to the left and it is gone (with an undo)
+(() => {
+  const ul = $('tracks'); let d = null, done = 0;
+  const move = x => { d.x = Math.min(0, x); d.s.style.transform = `translateX(${d.x}px)`; d.li.classList.toggle('sure', -d.x > d.w * 0.4); };
+  ul.addEventListener('pointerdown', e => { if (editing || picking || d || e.button) return; const li = e.target.closest('.item'), s = li && li.querySelector('.slide'); if (s && !li.classList.contains('out')) d = { li, s, id: e.pointerId, x0: e.clientX, y0: e.clientY, x: 0, w: li.offsetWidth, on: false, at: [[e.timeStamp, e.clientX]] }; });
+  ul.addEventListener('pointermove', e => {
+    if (!d || e.pointerId !== d.id) return; const dx = e.clientX - d.x0, dy = e.clientY - d.y0;
+    if (!d.on) { if (Math.abs(dy) > 9 && Math.abs(dy) > Math.abs(dx) || dx > 12) { d = null; return; } if (dx > -11 || -dx < 1.2 * Math.abs(dy)) return; d.on = true; d.li.classList.add('drag'); try { ul.setPointerCapture(d.id); } catch {} }
+    d.at.push([e.timeStamp, e.clientX]); if (d.at.length > 5) d.at.shift(); move(dx + 11);
+  });
+  const end = e => {
+    if (!d || e.pointerId !== d.id) return; const q = d; d = null; if (!q.on) return; done = performance.now(); const a = q.at[0], z = q.at[q.at.length - 1], v = (z[1] - a[1]) / Math.max(1, z[0] - a[0]);
+    q.li.classList.remove('drag'); const go = e.type === 'pointerup' && (-q.x > q.w * 0.4 && v < 0.35 || q.x < -50 && v < -0.55);
+    if (!go) { q.s.style.transform = ''; q.li.classList.remove('sure'); return; }
+    q.li.classList.add('sure', 'out'); q.s.style.transform = 'translateX(-105%)'; q.li.style.height = q.li.offsetHeight + 'px'; void q.li.offsetWidth; q.li.style.height = '0px'; setTimeout(() => deleteSongs([q.li.dataset.id]), 260);
+  };
+  for (const k of ['pointerup', 'pointercancel']) addEventListener(k, end);
+  ul.addEventListener('click', e => { if (performance.now() - done < 350) { e.stopPropagation(); e.preventDefault(); } }, true);
+})();
 function trackRow(s, best) {
-  const li = document.createElement('li'), b = document.createElement('button'); b.className = 'row'; const img = document.createElement('img'); img.alt = ''; img.loading = 'lazy'; cover(img, s);
-  const t = document.createElement('span'); t.className = 't'; const n = document.createElement('b'); n.textContent = s.title; const a = document.createElement('i'); a.textContent = s.artist; t.append(n, a); b.append(img, t); const r = document.createElement('span'); r.className = 'r';
+  const li = document.createElement('li'), b = document.createElement('button'); li.className = 'item'; li.dataset.id = s.id; b.className = 'row'; const img = document.createElement('img'); img.alt = ''; img.loading = 'lazy'; cover(img, s);
+  const t = document.createElement('span'); t.className = 't'; const n = document.createElement('b'); n.textContent = s.title; const a = document.createElement('i'); a.textContent = s.artist; t.append(n, a); if (editing) b.append(img, t); else b.append(t); const r = document.createElement('span'); r.className = 'r';
   if (editing) { const c = document.createElement('span'); c.className = 'tick2'; b.prepend(c); const on = marked.has(s.id); b.setAttribute('role', 'checkbox'); b.setAttribute('aria-checked', on); b.setAttribute('aria-label', s.title); r.textContent = s.dur ? fmtT(s.dur) : ''; b.onclick = () => { marked.has(s.id) ? marked.delete(s.id) : marked.add(s.id); b.setAttribute('aria-checked', marked.has(s.id)); renderSegs(); }; }
-  else if (s.lv !== LV) { li.className = 'locked'; r.textContent = s.err ? 'Can\'t read' : build.cur === s.id ? 'Listening' : 'In line'; b.disabled = true; }
+  else if (s.lv !== LV) { li.classList.add('locked'); r.textContent = s.err ? 'Can\'t read' : build.cur === s.id ? 'Listening' : build.next === s.id ? 'Next' : 'In line'; b.disabled = !!s.err || build.cur === s.id; b.onclick = () => { const was = byId(build.next); build.next = s.id; if (was) redraw(was); redraw(s); }; }
   else if (picking) { r.textContent = 'Record'; b.onclick = () => { picking = false; record(s); }; }
   else { const g = bestOf(best, s), q = ratesOf(s); if (g) { a.textContent = ''; const e = document.createElement('u'); e.textContent = g.grade + ' on ' + DIFF[g.d].label; a.append(e, s.artist); } if (q) { const v = q[LEVELS.indexOf(diff)], w = bandOf(v); const e = document.createElement('em'), m = document.createElement('small'); e.textContent = v; m.textContent = w[1]; r.append(e, m, meter(v)); } else r.textContent = s.bpm ? s.bpm + ' BPM' : ''; b.onclick = () => openSheet(s); b.setAttribute('aria-label', `${s.title}, ${s.artist}`); hold(b, () => { editing = true; marked.add(s.id); renderTracks(); }); }
-  b.append(r); li.append(b); return li;
+  b.append(r); if (editing) { li.append(b); return li; }
+  const sl = document.createElement('div'), p = document.createElement('button'); sl.className = 'slide'; p.className = 'art' + (preview.id === s.id ? ' on' : ''); p.dataset.id = s.id; p.setAttribute('aria-label', 'Hear ' + s.title); p.setAttribute('aria-pressed', preview.id === s.id);
+  p.append(img); p.insertAdjacentHTML('beforeend', PLAYSTOP); p.onclick = () => togglePreview(s); sl.append(p, b); li.append(sl); return li;
 }
 const levelOf = s => { const q = ratesOf(s); return q ? q[LEVELS.indexOf(diff)] : 99; };
 function renderTracks() {
@@ -841,12 +947,12 @@ function renderTracks() {
 }
 
 function openSheet(s) {
-  sheetSong = s; cover($('shCover'), s); $('shT').textContent = s.title; $('shA').textContent = s.artist + (s.dur ? ' · ' + fmtT(s.dur) : ''); $('shPrev').disabled = !!s.demo; $('shDel').classList.toggle('hidden', !!s.demo);
+  sheetSong = s; cover($('shCover'), s); showPreview(); $('shT').textContent = s.title; $('shA').textContent = s.artist + (s.dur ? ' · ' + fmtT(s.dur) : ''); $('shPrev').disabled = !!s.demo; $('shDel').classList.toggle('hidden', !!s.demo);
   const best = store.get('best', {}), box = $('shD'), rt = ratesOf(s); box.textContent = '';
   for (const d of ['easy', 'normal', 'hard', 'expert']) { const b = document.createElement('button'), r = best[s.id + '|' + d], ok = okBest(d, r); b.className = 'dif' + (d === diff ? ' on' : ''); const n = document.createElement('b'), i = document.createElement('i'); n.textContent = DIFF[d].label; i.textContent = ok ? 'Best ' + r.grade + ', ' + r.score.toLocaleString() : DIFF[d].sub; b.append(n, i); if (rt) { const v = rt[LEVELS.indexOf(d)], w = bandOf(v), m = document.createElement('span'), e = document.createElement('em'), q = document.createElement('small'); m.className = 'hard'; e.textContent = v; q.textContent = w[1]; m.append(e, q, meter(v)); b.append(m); b.setAttribute('aria-label', `${DIFF[d].label}, difficulty ${v} of 20, ${w[1]}`); } b.onclick = () => play(s, d); box.append(b); }
   $('sheet').classList.remove('hidden');
 }
-const closeSheet = () => { stopPreview(); $('sheet').classList.add('hidden'); };
+const closeSheet = () => { stopPreview(); sheetSong = null; $('sheet').classList.add('hidden'); };
 
 async function play(track, d) {
   closeSheet(); if (d) { diff = d; store.set('diff', d); }
@@ -869,9 +975,10 @@ function showResults(gm) {
 }
 
 // wiring
-const pickFiles = () => $('fileIn').click();
-$('addBtn').onclick = $('addBtn2').onclick = pickFiles;
-$('folderBtn').onclick = () => $('folderIn').click();
+const closeAdd = () => $('addSheet').classList.add('hidden');
+$('addBtn').onclick = $('addBtn2').onclick = () => { stopPreview(); $('addSheet').classList.remove('hidden'); };
+$('addSheet').onclick = e => { if (e.target === $('addSheet')) closeAdd(); }; $('addX').onclick = closeAdd;
+$('pickBtn').onclick = () => { closeAdd(); $('fileIn').click(); }; $('folderBtn').onclick = () => { closeAdd(); $('folderIn').click(); };
 for (const id of ['fileIn', 'folderIn']) $(id).onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) addFiles(fs); };
 addEventListener('dragover', e => { if ($('library').classList.contains('hidden')) return; e.preventDefault(); document.body.classList.add('dropping'); });
 addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('dropping'); });
@@ -903,7 +1010,7 @@ $('offset').oninput = e => { settings.offset = +e.target.value; store.set('offse
 for (const [k, key] of [['taps', 'hitSounds'], ['shake', 'shake']]) { $(k).checked = settings[k]; $(k).onchange = e => { settings[k] = e.target.checked; store.set(key, settings[k]); }; }
 let settingsBack = 'library';
 function renderStorage() { const mb = songs.reduce((a, s) => a + (s.size || 0), 0) / 1048576; $('storeNote').textContent = `${songs.length} song${songs.length === 1 ? '' : 's'}, ${mb.toFixed(0)} MB on this device. Your music never leaves it.`; }
-$('gearBtn').onclick = () => { settingsBack = 'library'; renderStorage(); showScreen('settings'); };
+$('gearBtn').onclick = () => { stopPreview(); settingsBack = 'library'; renderStorage(); showScreen('settings'); };
 $('settingsDone').onclick = () => { showScreen(settingsBack); renderTracks(); };
 $('rebuildBtn').onclick = () => { songs.forEach(s => { if (!s.own) s.lv = 0; s.err = false; }); saveSongs(); showScreen('library'); renderTracks(); queueBuild(); };
 $('ownBtn').onclick = async () => { await chartsReady; if (!addOwn(true)) { dialog('They are all here', 'The built-in songs are at the end of your list.'); return; } showScreen('library'); renderTracks(); renderStatus(); };
@@ -912,20 +1019,21 @@ showOffset();
 
 // Pick up new versions by itself: Safari and home-screen apps can hold on to
 // an old page, so compare with version.json and reload onto a fresh URL.
-const VERSION = 35;
+const VERSION = 36;
 async function checkVersion() {
   // also inside Slop Arcade, where the phone often resumes the old page instead of loading it again
-  if ((EMBED && window.top !== window) || build.busy || (game && game.state !== 'done')) return;
+  if ((EMBED && window.top !== window) || build.busy || adding.busy || bin.list || (game && game.state !== 'done')) return;
   try { const j = await (await fetch('version.json?t=' + Date.now(), { cache: 'no-store' })).json(); if (j.v > VERSION) location.replace(location.pathname + '?v=' + j.v); } catch {}
 }
 checkVersion();
-document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopPreview(); else checkVersion(); });
 
-if (!('webkitdirectory' in document.createElement('input')) || /iPhone|iPad|iPod/.test(navigator.userAgent)) $('folderBtn').classList.add('hidden');
-$('isPhone').classList.toggle('hidden', !/iPhone|iPad|iPod|Android/.test(navigator.userAgent));
-$('isComputer').classList.toggle('hidden', /iPhone|iPad|iPod|Android/.test(navigator.userAgent));
+// iPhones can hand over a whole folder since iOS 18.4
+{ const m = /(?:iPhone|iPad|iPod).*? OS (\d+)_(\d+)/.exec(navigator.userAgent); $('folderBtn').classList.toggle('hidden', !('webkitdirectory' in document.createElement('input')) || !!m && +m[1] + m[2] / 100 < 18.04); }
+for (const e of document.querySelectorAll('.isPhone')) e.classList.toggle('hidden', !/iPhone|iPad|iPod|Android/.test(navigator.userAgent));
+for (const e of document.querySelectorAll('.isComputer')) e.classList.toggle('hidden', /iPhone|iPad|iPod|Android/.test(navigator.userAgent));
 emptyBin(); showScreen('library'); renderTracks(); queueBuild(); setTimeout(getWorld, 60); chartsReady.then(() => { rated.clear(); if (addOwn()) renderStatus(); if (!$('library').classList.contains('hidden')) renderTracks(); setTimeout(rateRest, 400); });
 
 // a small hook for automated tests
-window.__ll = { plan, unpackChart, get charts() { return charts; }, LV, VERSION, idb, store, packLevel, readID3, fromName, addFiles, get songs() { return songs; }, get game() { return game; }, get world() { return world; }, play, chartFor, chartShift, record, takeCode, openTake, openSheet, showResults, paint, quit, DEMO, Ride, startGame, stageHome, ratesOf, rateRest, deleteSongs, emptyBin, set still(v) { still = v; } };
+window.__ll = { plan, unpackChart, get charts() { return charts; }, LV, VERSION, idb, store, packLevel, readID3, fromName, addFiles, get songs() { return songs; }, get game() { return game; }, get world() { return world; }, play, chartFor, chartShift, record, takeCode, openTake, openSheet, showResults, paint, quit, DEMO, Ride, startGame, stageHome, ratesOf, rateRest, deleteSongs, emptyBin, openZip, adding, build, preview, set still(v) { still = v; } };
 })();

@@ -13,7 +13,7 @@
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icons/icon-180.png">
 <link rel="preload" href="art/f/archivo.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style-35.css">
+<link rel="stylesheet" href="style-36.css">
 </head>
 <body>
 <div id="back" aria-hidden="true"></div>
@@ -37,19 +37,29 @@
       <h2>Tap along to your own songs</h2>
       <p>Pick music files. Each one becomes a level: the notes follow its beat, and every song gets its own place to ride through. It all happens on this device and your music never leaves it.</p>
       <button id="addBtn2" class="go">Add songs</button>
-      <button id="folderBtn" class="line">Add a whole folder</button>
       <button id="demoBtn" class="line">Try the demo song</button>
-      <p id="isPhone" class="fine">On iPhone, AirDrop the songs or put them in iCloud Drive. Then tap Add songs, open the folder, tap Select, Select All, Open.</p>
-      <p id="isComputer" class="fine">You can also drag songs or a folder onto this window.</p>
+      <p class="fine isComputer">You can also drag songs or a folder onto this window.</p>
     </div>
     <ul id="tracks" class="list"></ul>
     <button id="demoBtn2" class="line">Demo song</button>
   </div>
   <div id="pickBar" class="hidden"><button id="delBtn" class="go">Delete</button></div>
-  <input id="fileIn" class="off" type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.aif,.aiff" multiple tabindex="-1" aria-label="Song files">
+  <input id="fileIn" class="off" type="file" accept=".zip,application/zip,audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.aif,.aiff" multiple tabindex="-1" aria-label="Song files">
   <input id="folderIn" class="off" type="file" webkitdirectory multiple tabindex="-1" aria-label="Song folder">
   <div class="dropzone">Drop songs to add them</div>
 </section>
+
+<!-- adding songs -->
+<div id="addSheet" class="over hidden" role="dialog" aria-modal="true" aria-labelledby="addT">
+  <div class="card menu">
+    <div class="addTop"><h2 id="addT">Add songs</h2><button id="addX" class="icon" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+    <p>Add as many as you like. Songs you already have are skipped.</p>
+    <button id="pickBtn" class="go">Choose a zip or songs</button>
+    <button id="folderBtn" class="line">Choose a whole folder</button>
+    <p class="fine isPhone">From a Mac: right-click your music folder and choose Compress. AirDrop the zip to this iPhone and save it to Files. Then choose that one zip here.</p>
+    <p class="fine isComputer">You can also drag a zip, a folder or songs onto this window.</p>
+  </div>
+</div>
 
 <!-- one song -->
 <div id="sheet" class="over hidden" role="dialog" aria-modal="true" aria-labelledby="shT">
@@ -116,11 +126,11 @@
 <div id="toast" role="status"><span></span><button>Undo</button></div>
 
 <script>window.LL_EMBED = true;</script>
-<script src="analysis-30.js"></script>
+<script src="analysis-36.js"></script>
 <script src="groove-35.js"></script>
 <script src="render.js"></script>
 <script src="world-35.js"></script>
-<script src="app-35.js"></script>
+<script src="app-36.js"></script>
 <script src="/arcade-home.js"></script><script>if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(function(){});</script>
 </body>
 </html>
