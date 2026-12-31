@@ -11,10 +11,10 @@ const record = s => startGame(new Recorder(s));
 let picking = false, sheetSong = null;
 
 // input for the game
-const gl = $('gl'), pt = e => [e.clientX - gl.getBoundingClientRect().left];
-gl.addEventListener('pointerdown', e => { e.preventDefault(); if (game instanceof Ride) game.press(pt(e)[0], e.pointerId); });
+const gl = $('gl'), pt = e => [e.clientX - e.currentTarget.getBoundingClientRect().left];
+for (const c of [gl, $('gl3')]) { c.addEventListener('pointerdown', e => { e.preventDefault(); if (game instanceof Ride) game.press(pt(e)[0], e.pointerId); });
 for (const k of ['pointerup', 'pointercancel']) addEventListener(k, e => { if (game instanceof Ride) game.release(e.pointerId); });
-gl.addEventListener('touchstart', e => e.preventDefault(), { passive: false }); gl.addEventListener('contextmenu', e => e.preventDefault());
+  c.addEventListener('touchstart', e => e.preventDefault(), { passive: false }); c.addEventListener('contextmenu', e => e.preventDefault()); }
 // input for the recording board: each touch picks the lane under it
 const touchLane = new Map();
 function laneAt(clientX) { const g = LLRender.geom(W, H, game.lanes), x = clientX - cv.getBoundingClientRect().left; return Math.max(0, Math.min(g.lanes - 1, Math.floor((x - g.left) / g.laneW))); }
@@ -29,7 +29,7 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => { if (!game) return; const l = KEYS[e.key.toLowerCase()]; if (l == null) return; game instanceof Ride ? game.release('k' + l) : game.release('k' + e.key, l); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && game && game.state === 'play') game.pause(); });
-addEventListener('resize', () => { if (world) { world.resize(); if (!game) paint(); } if (game && !(game instanceof Ride)) resize(); });
+addEventListener('resize', () => { if (world) { world.resize(); if (!game) paint(); } if (looks && game instanceof Ride && game.w === looks) looks.resize(); if (game && !(game instanceof Ride)) resize(); });
 
 const SCREENS = ['library', 'game', 'results', 'settings', 'take'];
 function showScreen(id) { SCREENS.forEach(s => $(s).classList.toggle('hidden', s !== id)); $('back').classList.toggle('hidden', id === 'game'); $('back').classList.toggle('dark', id === 'settings'); if (id !== 'game') paint(); }
@@ -156,10 +156,10 @@ function openSheet(s) {
 }
 const closeSheet = () => { stopPreview(); sheetSong = null; $('sheet').classList.add('hidden'); };
 
-async function play(track, d) {
+async function play(track, d, pick) {
   closeSheet(); if (d) { diff = d; store.set('diff', d); }
   audioCtx(); setAudioSession('playback');       // unlock audio inside the tap
-  stageHome(); await startGame(new Ride(track, diff));
+  stageHome(); await startGame(new Ride(track, diff, false, pick));
 }
 function quit() {
   if (game && game.rec) game.keep(false);
@@ -200,7 +200,7 @@ $('delBtn').onclick = async () => { const ids = [...marked], n = ids.length; if 
 $('shDel').onclick = () => { const s = sheetSong; closeSheet(); if (s) deleteSongs([s.id]); };
 $('sheet').onclick = e => { if (e.target === $('sheet')) closeSheet(); }; $('shX').onclick = closeSheet; $('shPrev').onclick = () => sheetSong && togglePreview(sheetSong);
 $('pauseBtn').onclick = () => game && game.pause(); $('resumeBtn').onclick = () => game && game.resume();
-$('restartBtn').onclick = () => { $('pauseMenu').classList.add('hidden'); if (game && game.rec) { const g = game; g.keep(false).then(() => record(g.track)); audioCtx(); return; } if (game && game.take) { startGame(new Game(game.track, 'normal', game.take, game.auto)); return; } if (lastPlayed) play(lastPlayed, diff); };
+$('restartBtn').onclick = () => { $('pauseMenu').classList.add('hidden'); if (game && game.rec) { const g = game; g.keep(false).then(() => record(g.track)); audioCtx(); return; } if (game && game.take) { startGame(new Game(game.track, 'normal', game.take, game.auto)); return; } if (lastPlayed) play(lastPlayed, diff, game && game.skin); };   // starting over keeps the look; going again brings a new one
 $('back10Btn').onclick = () => game && game.rec && game.back10();
 $('takeCopy').onclick = copyTake; $('takeWatch').onclick = () => startGame(new Game(takeSong, 'normal', takeCur, true)); $('takePlay').onclick = () => startGame(new Game(takeSong, 'normal', takeCur)); $('takeAgain').onclick = () => record(takeSong); $('takeDone').onclick = quit;
 $('quitBtn').onclick = quit; $('finishBtn').onclick = () => { $('pauseMenu').classList.add('hidden'); game && game.finish(); };
@@ -221,7 +221,7 @@ showOffset();
 
 // Pick up new versions by itself: Safari and home-screen apps can hold on to
 // an old page, so compare with version.json and reload onto a fresh URL.
-const VERSION = 38;
+const VERSION = 39;
 async function checkVersion() {
   // also inside Slop Arcade, where the phone often resumes the old page instead of loading it again
   if ((EMBED && window.top !== window) || build.busy || adding.busy || bin.list || (game && game.state !== 'done')) return;
@@ -237,5 +237,5 @@ for (const e of document.querySelectorAll('.isComputer')) e.classList.toggle('hi
 emptyBin(); showScreen('library'); renderTracks(); queueBuild(); setTimeout(getWorld, 60); chartsReady.then(() => { rated.clear(); if (addOwn()) renderStatus(); if (!$('library').classList.contains('hidden')) renderTracks(); setTimeout(rateRest, 400); });
 
 // a small hook for automated tests
-window.__ll = { plan, unpackChart, get charts() { return charts; }, LV, VERSION, idb, store, packLevel, readID3, fromName, addFiles, get songs() { return songs; }, get game() { return game; }, get world() { return world; }, play, chartFor, chartShift, record, takeCode, openTake, openSheet, showResults, paint, quit, DEMO, Ride, startGame, stageHome, ratesOf, rateRest, deleteSongs, emptyBin, openZip, adding, nameOf, whoOf, twinOf, curveOf, sameCurve, build, preview, set still(v) { still = v; } };
+window.__ll = { plan, unpackChart, get charts() { return charts; }, LV, VERSION, idb, store, packLevel, readID3, fromName, addFiles, get songs() { return songs; }, get game() { return game; }, get world() { return world; }, get looks() { return looks; }, getLooks, nextLook, usedLook, LOOKS, placeOf, play, chartFor, chartShift, record, takeCode, openTake, openSheet, showResults, paint, quit, DEMO, Ride, startGame, stageHome, ratesOf, rateRest, deleteSongs, emptyBin, openZip, adding, nameOf, whoOf, twinOf, curveOf, sameCurve, build, preview, set still(v) { still = v; } };
 })();

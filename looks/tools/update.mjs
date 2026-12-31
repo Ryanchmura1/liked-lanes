@@ -1,0 +1,9 @@
+import pw from '/opt/node22/lib/node_modules/playwright/index.mjs';import fs from 'fs';import http from 'http';
+const srv=http.createServer((q,r)=>{const u=q.url.split('?')[0];const f='/tmp/up'+(u.endsWith('/')?u+'index.html':u);if(!fs.existsSync(f)){r.writeHead(404);return r.end()}const e=f.split('.').pop();r.writeHead(200,{'content-type':{html:'text/html',js:'text/javascript',json:'application/json',css:'text/css',webp:'image/webp'}[e]||'application/octet-stream'});r.end(fs.readFileSync(f))}).listen(8977);
+const b=await pw.chromium.launch({args:['--ignore-gpu-blocklist','--enable-unsafe-swiftshader','--autoplay-policy=no-user-gesture-required']});const p=await b.newPage({viewport:{width:390,height:844},deviceScaleFactor:.4});let bad=[];p.on('pageerror',e=>bad.push(e.message));
+await p.goto('http://localhost:8977/taptap-hero/');await p.waitForFunction('window.__ll&&__ll.charts');console.log('from',await p.evaluate('__ll.VERSION'));
+await p.evaluate(()=>{localStorage.setItem('ll_offset','120');localStorage.setItem('ll_best',JSON.stringify({'x|hard':{score:123,grade:'B'}}));return __ll.idb.set('zz','keep')});
+fs.cpSync('/tmp/rel','/tmp/up/taptap-hero',{recursive:true});fs.rmSync('/tmp/up/taptap-hero/app-38.js');
+await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await p.waitForFunction('window.__ll&&__ll.VERSION===39&&__ll.charts&&__ll.songs.length>4',null,{timeout:30000});
+console.log('to 39, kept',await p.evaluate(async()=>[localStorage.ll_offset,localStorage.ll_best,await __ll.idb.get('zz')]));
+await p.evaluate(()=>__ll.play(__ll.songs[0],'hard'));await p.waitForFunction("__ll.game&&__ll.game.state==='play'",null,{timeout:60000});console.log('plays in',await p.evaluate(()=>[JSON.stringify(__ll.game.skin),document.getElementById('gl3').className]));console.log('errors',bad);await b.close();srv.close();

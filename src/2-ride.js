@@ -12,7 +12,7 @@ function getWorld() {
   })());
 }
 // which of the two pictures is on: the ride (3D) or the recording board (2D)
-function stage(three) { $('gl').classList.toggle('hidden', !three); $('cv').classList.toggle('hidden', three); $('game').classList.toggle('flat', !three); }
+function stage(three, look) { $('gl').classList.toggle('hidden', !three || !!look); $('gl3').classList.toggle('hidden', !three || !look); $('cv').classList.toggle('hidden', three); $('game').classList.toggle('flat', !three); }
 
 /* tap sounds (off unless switched on), made once from noise and a falling tone */
 const snd = {
@@ -41,25 +41,26 @@ function plan(parts, seed, toS) {
 const unpackChart = f => { let t = 0; const L = []; for (let i = 0; i < f.length; i += 3) { t += f[i]; L.push([t, f[i + 1] & 3, f[i + 2], f[i + 1] >> 2]); } return L; };
 
 class Ride {
-  constructor(track, diff, auto) {
-    this.track = track; this.diff = diff; this.cfg = DIFF[diff]; this.auto = !!auto; this.shift = 0; this.state = 'loading';
+  constructor(track, diff, auto, pick) {
+    this.skin = pick || nextLook(track); this.track = track; this.diff = diff; this.cfg = DIFF[diff]; this.auto = !!auto; this.shift = 0; this.state = 'loading';
     this.notes = []; this.first = 0; this.score = 0; this.combo = 0; this.maxCombo = 0; this.mult = 1; this.lanes = 3;
     this.counts = { perfect: 0, great: 0, good: 0, miss: 0 }; this.touch = new Map(); this.sm = null; this.list = Array.from({ length: 72 }, () => ({})); this.tr = { n: 0, notes: this.list, tb0: 0, tb1: 0, tb2: 0, roll: 0, press: [false, false, false], show: 0 }; this.S = { s: 0, beat: 0, energy: 0, track: this.tr }; this.seen = store.get('seen31', { tap: 0, hold: 0 });
   }
   async start() {
-    showScreen('game'); stage(true); $('hudR').classList.add('off'); this.paintHud(true);
+    showScreen('game'); stage(true, this.skin.look); $('hudR').classList.add('off'); this.paintHud(true);
     $('introT').textContent = this.track.title; $('introA').textContent = this.track.artist; $('introD').textContent = this.cfg.label;
     $('loading').classList.remove('hidden'); $('loadText').textContent = 'Loading';
-    let buffer, an, w;
+    let buffer, an, w; const k3 = this.skin.look;
     try {
       const c = audioCtx(); snd.make(c);
-      const [ww, pack] = await Promise.all([getWorld(), (async () => {
+      const [ww, pack] = await Promise.all([k3 ? getLooks().then(async l => { if (!l) return null; await l.prepare(k3); return l; }).catch(e => { console.warn('look', e); return null; }) : getWorld(), (async () => {
         if (this.track.demo) { await renderDemo(); return [DEMO.clipBuffer, DEMO.an || (DEMO.an = LLAnalysis.analyze(DEMO.clipBuffer))]; }
         const [blob, lvl] = await Promise.all([audioOf(this.track), beatsOf(this.track)]); if (!blob || !lvl) throw new Error('missing');
         const bytes = await blob.arrayBuffer(); return [await new Promise((ok, no) => { const p = c.decodeAudioData(bytes, ok, no); if (p && p.then) p.then(ok, no); }), lvl];
       })()]); w = ww; [buffer, an] = pack;
     } catch (e) { $('loading').classList.add('hidden'); if (this.state === 'done') return; await dialog('Couldn\'t load this song', this.track.own ? 'It downloads the first time you play it, so you need to be online once.' : 'Try adding the file again.'); return quit(); }
     if (this.state === 'done') return;
+    if (!w && k3) { this.skin = { env: placeOf(this.track)[0] }; stage(true); w = await getWorld(); if (this.state === 'done') return; }   // a look that can't load (no connection) gives way to an old world
     if (!w) { $('loading').classList.add('hidden'); await dialog('3D is not available here', 'This phone or browser can\'t draw the game (it needs WebGL 2). Try updating iOS or Chrome.'); return quit(); }
     this.w = w; w.resize(); await chartsReady; if (this.state === 'done') return;
     const mc = chartFor(this.track); let lv, parts, per, ph;
@@ -67,10 +68,12 @@ class Ride {
     else { const m = this.track.demo ? (DEMO.map || (DEMO.map = TTGroove.build(TTGroove.hear(an, LLAnalysis.gridT, LLAnalysis.beatAt)))) : TTGroove.build(TTGroove.hear(an, LLAnalysis.gridT, LLAnalysis.beatAt)); lv = m[this.diff]; parts = m.parts; per = an.period; ph = an.phase; }
     this.duration = buffer.duration * 1000; this.energy = an.energy || loudness(buffer); this.period = 60000 / per >= 152 ? per * 2 : per; this.phase = ph + this.shift;
     // twelve metres go by every bar, so arches and lamps pass in time
-    const [env, seed] = placeOf(this.track); w.build(env, seed); const p0 = parts.length > 1 ? parts[1][0] : ph; 
+    const seed = placeOf(this.track)[1], env = this.skin.env; if (!w.looks) w.build(env, seed); const p0 = parts.length > 1 ? parts[1][0] : ph; 
     // the road and the notes on it move at one speed: as fast as the level wants, and so that a bar is a round number of rooms
     { const bar = 4 * this.period, want = this.cfg.pace * bar / TTWorld.L, q = [0.5, 0.75, 1, 1.5, 2].sort((a, b) => Math.abs(Math.log(a / want)) - Math.abs(Math.log(b / want)))[0]; this.v = q * TTWorld.L / bar; } w.pace(this.v); this.segs = mc && mc.beats ? mc.beats : [[ph, per]]; this.t0 = p0 + this.shift; this.pos = t => (t - this.t0) * this.v;
-    w.setSections(plan(parts, seed, t => this.pos(t + this.shift)));
+    if (!w.looks) w.setSections(plan(parts, seed, t => this.pos(t + this.shift)));
+    else { w.sway = settings.shake ? 1 : 0; const lk = this.skin.look; try { await w.show(lk, { parts: parts.map(p => [p[0] + this.shift, p[1], p[2]]), pos: t => this.pos(t), end: this.duration, bar: 4 * this.period, seed }); } catch (e) { console.warn('look', e); this.skin = { env: placeOf(this.track)[0] }; stage(true); w = this.w = await getWorld(); w.resize(); w.pace(this.v); w.build(this.skin.env, seed); w.setSections(plan(parts, seed, t => this.pos(t + this.shift))); } if (this.state === 'done') return; }
+    if (!this.auto) usedLook(this.skin);
     this.notes = lv.filter(n => !n[3]).map(([time, lane, len]) => ({ time: time + this.shift, lane, len: len || 0, state: 0 }));
     this.notes.forEach((n, i) => { const m = this.notes[i + 1]; if (m && m.time === n.time && m.lane !== n.lane) n.pair = true; });
     this.total = this.notes.length; w.fade = 0; w.hurt = 0; w.press = [0, 0, 0]; w.fl = [0, 0, 0]; this.lastPerf = performance.now();
@@ -158,6 +161,6 @@ class Ride {
     this.hint(this.auto ? '' : hint); const pr = tr.press; pr[0] = pr[1] = pr[2] = false; this.touch.forEach(T_ => { pr[T_.lane] = true; });
     let sg = this.segs[0]; for (const q of this.segs) if (q[0] + this.shift <= now + 1) sg = q; const ph = sg[0] + this.shift, bp = 60000 / sg[1] >= 152 ? sg[1] * 2 : sg[1], b = ((now - ph) / bp % 1 + 1) % 1, beat = Math.pow(1 - b, 2.4), e = this.energy ? this.energy[Math.max(0, Math.min(this.energy.length - 1, Math.round(now * 0.03)))] || 0 : 0.6, kb = Math.ceil((now - ph) / bp);
     w.fade = Math.min(Math.max(0, Math.min(1, (now + LEAD_IN) / 1100)), Math.max(0, Math.min(1, (this.duration - 200 - now) / 900))); w.sway = settings.shake ? 1 : 0;
-    tr.n = k; tr.tb0 = ph + kb * bp - now; tr.tb1 = bp; tr.tb2 = ((kb % 4) + 4) % 4; tr.show = Math.max(0, Math.min(1, (now + LEAD_IN - 500) / 900)) * w.fade; S.s = this.pos(now); S.beat = beat * (0.35 + 0.65 * e); S.energy = e; w.ride(dt, S);
+    tr.n = k; tr.tb0 = ph + kb * bp - now; tr.tb1 = bp; tr.tb2 = ((kb % 4) + 4) % 4; tr.show = Math.max(0, Math.min(1, (now + LEAD_IN - 500) / 900)) * w.fade; S.s = this.pos(now); S.now = now; S.kb = kb; S.beat = beat * (0.35 + 0.65 * e); S.energy = e; w.ride(dt, S);
   }
 }
